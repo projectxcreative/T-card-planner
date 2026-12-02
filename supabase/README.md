@@ -64,7 +64,7 @@ files themselves are copied from KV to Storage as a separate step.
 
 ## Running the app against Supabase
 
-`cp .env.supabase .env.local && npm run dev`. With those two variables set:
+`npm run dev`. The two variables in `.env` are always loaded, so:
 
 - `src/Root.tsx` asks for an emailed sign-in link and lets only staff in.
 - `src/backend/useSupabaseSync.ts` replaces the Worker sync: it loads the
@@ -74,7 +74,7 @@ files themselves are copied from KV to Storage as a separate step.
 - If the database has no cards yet and this device has a board, the first
   save uploads it. That is an alternative to the import script.
 
-Without them the app runs on the Cloudflare Worker exactly as before.
+Delete `.env` (or blank the values) to run on the old Cloudflare Worker sync.
 
 ## Edge Functions
 
@@ -108,7 +108,7 @@ Do these in one sitting. The old board keeps running until step 6.
    the live address.
 5. **Build settings:** in the Cloudflare Worker's build settings, add the
    variables `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` (the values
-   in `.env.supabase`). Cloudflare keeps hosting the app's files; the Worker's
+   in `.env`; optional now, since `.env` is committed). Cloudflare keeps hosting the app's files; the Worker's
    own API and KV simply stop being used.
 6. **Merge** the PR. The next deploy is the Supabase version.
 7. Remove Cloudflare Access from the domain, if it is still there.
