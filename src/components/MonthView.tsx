@@ -1,7 +1,8 @@
 import { useDraggable, useDroppable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
 import type { Card, LaneId } from '../types';
-import { STATUS_LABELS, cardLoggedHours } from '../types';
+import { useStatuses } from '../statuses';
+import { cardLoggedHours } from '../types';
 import { formatEstimate } from '../cardText';
 import { formatDayName, formatDayNumber, fromKey, isSameMonth, isToday, isWeekend } from '../dates';
 import type { CalendarEvent } from '../m365';
@@ -20,6 +21,7 @@ interface Props {
 }
 
 function Chip({ card, dimmed, onOpen }: { card: Card; dimmed: boolean; onOpen: (id: string) => void }) {
+  const { label: statusName } = useStatuses();
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: card.id,
     data: { type: 'card' },
@@ -34,7 +36,7 @@ function Chip({ card, dimmed, onOpen }: { card: Card; dimmed: boolean; onOpen: (
       type="button"
       className={classes.join(' ')}
       style={{ transform: CSS.Translate.toString(transform), opacity: isDragging ? 0.35 : 1 }}
-      title={`${card.title || 'Untitled card'} — ${STATUS_LABELS[card.status]}`}
+      title={`${card.title || 'Untitled card'} — ${statusName(card.status)}`}
       onClick={() => onOpen(card.id)}
       {...attributes}
       {...listeners}

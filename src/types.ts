@@ -1,12 +1,38 @@
-export const STATUSES = ['todo', 'doing', 'blocked', 'done'] as const;
-export type Status = (typeof STATUSES)[number];
+/** A card's status. The list is edited in Settings, so this is any id the
+ *  board's status list holds. Two ids are fixed and can't be removed:
+ *  'todo', where a new card starts, and 'done', the one that means finished. */
+export type Status = string;
 
-export const STATUS_LABELS: Record<Status, string> = {
-  todo: 'To do',
-  doing: 'In progress',
-  blocked: 'Blocked',
-  done: 'Done',
+export interface StatusDef {
+  label: string;
+  /** `#rrggbb` */
+  colour: string;
+}
+
+export type Statuses = Record<string, StatusDef>;
+
+export const DONE: Status = 'done';
+export const TODO: Status = 'todo';
+export const FIXED_STATUSES: readonly string[] = [TODO, DONE];
+export const STATUS_LABEL_MAX = 40;
+
+export const DEFAULT_STATUS_ORDER = ['todo', 'doing', 'blocked', 'done'];
+
+export const DEFAULT_STATUSES: Statuses = {
+  todo: { label: 'To do', colour: '#64748b' },
+  doing: { label: 'In progress', colour: '#2179c8' },
+  blocked: { label: 'Blocked', colour: '#d2402c' },
+  done: { label: 'Done', colour: '#5f8f22' },
 };
+
+export function defaultStatuses(): Statuses {
+  return Object.fromEntries(DEFAULT_STATUS_ORDER.map((id) => [id, { ...DEFAULT_STATUSES[id] }]));
+}
+
+/** The name to show for a status, even one that has since been removed. */
+export function statusLabel(statuses: Statuses, id: Status): string {
+  return statuses[id]?.label.trim() || DEFAULT_STATUSES[id]?.label || 'To do';
+}
 
 /** T-card boards run on colour coding — each colour is a category of work.
  *  You start with eight, and can add or remove your own from Settings — a
@@ -618,6 +644,9 @@ export interface BoardState {
   orphanedEvents: string[];
   /** Each client's table layout and custom columns, by client id. */
   clientBoards?: Record<string, ClientBoard>;
+  /** The statuses a card can have, and the order they're listed in. */
+  statuses: Statuses;
+  statusOrder: string[];
 }
 
 /* ---------- users & workspaces ---------- */

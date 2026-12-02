@@ -421,9 +421,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   white-space: nowrap;
 }
 
-.p-doing { color: var(--s-doing); border-color: var(--s-doing); background: var(--s-doing-tint); }
-.p-blocked { color: var(--s-blocked); border-color: var(--s-blocked); background: var(--s-blocked-tint); }
-.p-done { color: var(--s-done); border-color: var(--s-done); background: var(--s-done-tint); }
+/* Status pills, menu dots and buttons are coloured per status in statuses.tsx. */
 .p-tasks.is-complete { color: var(--s-done); border-color: var(--s-done); background: var(--s-done-tint); }
 
 /* Wearing a category's class hands anything --c and the ink that reads on it. */
@@ -492,9 +490,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 
 .cardmenu-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--s-todo); }
-.cardmenu-dot.p-doing { background: var(--s-doing); }
-.cardmenu-dot.p-blocked { background: var(--s-blocked); }
-.cardmenu-dot.p-done { background: var(--s-done); }
 
 /* ---------- drawer ---------- */
 
@@ -588,10 +583,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .seg:last-child { border-right: 0; }
 .seg:hover { background: var(--surface-2); }
 .seg.is-on { background: var(--accent); color: var(--head-ink); font-weight: 600; }
-.seg.is-on.p-doing { background: var(--s-doing); }
-.seg.is-on.p-blocked { background: var(--s-blocked); }
-.seg.is-on.p-done { background: var(--s-done); }
-.seg.is-on.p-todo { background: var(--s-todo); }
 
 /* The category picker: a named list, with the colour alongside rather than
    instead of the name. */
@@ -3755,3 +3746,33 @@ button.chip:hover { transform: translateY(-1px); }
 .ct-public { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line-soft); padding-top: 10px; }
 .ct-link-row { display: flex; gap: 6px; }
 .ct-link-row .ct-text { font-size: var(--t-body); }
+
+/* ---------- statuses (Settings) ---------- */
+.segmented.is-wrap { flex-wrap: wrap; }
+.segmented.is-wrap .seg { border-bottom: 1px solid var(--line); margin-bottom: -1px; }
+.status-row { flex-wrap: wrap; border-left-color: var(--line); }
+.status-row .cat-label { flex: 1; min-width: 120px; }
+.status-tag { font-size: var(--t-micro); color: var(--text-faint); border: 1px solid var(--line); border-radius: var(--radius-pill); padding: 0 6px; white-space: nowrap; }
+.status-move { display: inline-flex; gap: 2px; }
+.status-remove { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0 2px; font-size: var(--t-small, 13px); }
+.status-remove select { width: auto; }
+
+/* ---------- client table: sorting ---------- */
+.ct-head-inner { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; }
+.ct-sort-btn { border: 0; background: none; padding: 0; color: inherit; font: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.ct-sort-btn:hover { color: var(--text); }
+.ct-sort-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ct-sort-arrow, .ct-head-edit { flex: none; }
+.ct-head-inner .ct-sort-btn { flex: 0 1 auto; }
+.ct-internal-icon { flex: none; display: inline-flex; color: var(--text-faint); }
+.ct-sort-arrow { font-size: 11px; color: var(--text-faint); display: none; }
+.ct-sort-btn:hover .ct-sort-arrow, .ct-sort-btn:focus-visible .ct-sort-arrow, .ct-sort-btn.is-on .ct-sort-arrow { display: inline; }
+.ct-sort-btn.is-on { color: var(--text); }
+.ct-sort-btn.is-on .ct-sort-arrow { color: var(--accent); }
+/* Floats over the heading's right end, so it takes no room from the name. */
+.ct-head, .ct-title-col { position: relative; }
+.ct-head-edit { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); border: 0; background: var(--surface); padding: 0 5px; color: var(--text-dim); cursor: pointer; border-radius: 4px; line-height: 1.4; opacity: 0; box-shadow: 0 0 0 1px var(--line); }
+.ct-head:hover .ct-head-edit, .ct-head-edit:focus-visible { opacity: 1; }
+.ct-head-edit:hover { color: var(--text); background: var(--surface-2); }
+@media (hover: none) { .ct-head-edit { opacity: 1; } }
+.ct-sorted { display: inline-flex; align-items: center; gap: 8px; font-size: var(--t-micro, 12px); color: var(--text-dim); }

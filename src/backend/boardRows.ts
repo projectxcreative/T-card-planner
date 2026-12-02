@@ -32,6 +32,7 @@ export const TABLES = [
   'client_columns',
   'categories',
   'update_categories',
+  'statuses',
   'projects',
   'project_milestones',
   'expenses',
@@ -135,6 +136,7 @@ export function rowsToBoard(rows: Rows): BoardState {
 
   const categoryRows = all('categories').sort(byOrder);
   const updateCategoryRows = all('update_categories').sort(byOrder);
+  const statusRows = all('statuses').sort(byOrder);
 
   const attachmentsByCard = new Map<string, Attachment[]>();
   const attachmentsByProject = new Map<string, Attachment[]>();
@@ -256,6 +258,10 @@ export function rowsToBoard(rows: Rows): BoardState {
       updateCategoryRows.map((r) => [String(r.id), { label: String(r.label ?? ''), colour: String(r.colour) }]),
     ),
     updateCategoryOrder: updateCategoryRows.map((r) => String(r.id)),
+    statuses: Object.fromEntries(
+      statusRows.map((r) => [String(r.id), { label: String(r.label ?? ''), colour: String(r.colour) }]),
+    ),
+    statusOrder: statusRows.map((r) => String(r.id)),
     projects,
     clients,
     clientOrder: clientRows.map((r) => String(r.id)),
@@ -319,6 +325,10 @@ export function boardToRows(board: BoardState, previous: Rows = emptyRows()): Ro
     for (const id of Object.keys(map)) if (!out.includes(id)) out.push(id);
     return out;
   };
+  order(board.statusOrder ?? [], board.statuses ?? {}).forEach((id, i) => {
+    const st = board.statuses[id];
+    put('statuses', { id, label: st.label, colour: st.colour, sort_order: i });
+  });
   order(board.categoryOrder, board.categories).forEach((id, i) => {
     const c = board.categories[id];
     put('categories', { id, label: c.label, colour: c.colour, sort_order: i });

@@ -20,7 +20,7 @@ import {
 } from './store';
 import {
   BACKLOG,
-  STATUS_LABELS,
+  statusLabel,
   VIEW_LABELS,
   categoryLabel,
   type Card,
@@ -28,6 +28,7 @@ import {
 } from './types';
 import { CategoriesProvider, useCategoryColours } from './categories';
 import { LookupsProvider } from './lookups';
+import { StatusesProvider, useStatusColours } from './statuses';
 import {
   formatDayName,
   formatDayNumber,
@@ -86,6 +87,8 @@ export default function App() {
   const boardRef = useRef<HTMLElement>(null);
 
   useCategoryColours(board.categories);
+  useStatusColours(board.statuses);
+  const statusList = useMemo(() => ({ statuses: board.statuses, order: board.statusOrder }), [board.statuses, board.statusOrder]);
 
   // Sync with Worker
   const sync = useBoardSync(board, boardActions.swapBoard);
@@ -141,7 +144,7 @@ export default function App() {
         card.title,
         summarise(card.description).excerpt,
         categoryLabel(board.categories, card.colour),
-        STATUS_LABELS[card.status],
+        statusLabel(board.statuses, card.status),
         card.projectId ? board.projects[card.projectId]?.title ?? '' : '',
         ...card.clients.map((id) => board.clients[id]?.name ?? ''),
       ]
@@ -305,6 +308,7 @@ export default function App() {
   return (
     <CategoriesProvider value={board.categories}>
       <LookupsProvider value={lookups}>
+      <StatusesProvider value={statusList}>
         <div className={openCard && activeCardSurface === 'drawer' ? 'app has-drawer' : 'app'}>
           <TopBar
             view={ui.view}
@@ -503,6 +507,7 @@ export default function App() {
             />
           )}
         </div>
+      </StatusesProvider>
       </LookupsProvider>
     </CategoriesProvider>
   );

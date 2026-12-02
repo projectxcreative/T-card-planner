@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { signOut, supabase } from '../../backend/supabase';
 import { emptyBoard, type TableRow } from '../../clientTable';
+import type { LabelOption } from '../../types';
 import type { ClientBoard, FieldValue, Status, TableColumn } from '../../types';
 import ClientTable from './ClientTable';
 import { parseRoute, portalClient } from '../../route';
@@ -15,18 +16,20 @@ interface Loaded {
   clients: PortalClient[];
   rows: Map<string, TableRow[]>;
   boards: Map<string, ClientBoard>;
+  statuses: LabelOption[];
 }
 
 const POLL_MS = 60_000;
 
 async function loadPortal(): Promise<Loaded> {
   if (!supabase) throw new Error('not configured');
-  const [clients, cards, boards, columns, values] = await Promise.all([
+  const [clients, cards, boards, columns, values, statuses] = await Promise.all([
     supabase.from('portal_clients').select('id, name, colour'),
     supabase.from('portal_cards').select('id, client_id, title, status, due_date, project_title, board_position, updated_at'),
     supabase.from('portal_client_boards').select('client_id, group_by, column_order, hidden'),
     supabase.from('portal_client_columns').select('id, client_id, name, type, options, sort_order').order('sort_order'),
     supabase.from('portal_card_field_values').select('card_id, column_id, value'),
+    supabase.from('portal_statuses').select('id, label, colour, sort_order').order('sort_order'),
   ]);
   for (const r of [clients, cards, boards, columns, values]) if (r.error) throw r.error;
 
@@ -78,7 +81,13 @@ async function loadPortal(): Promise<Loaded> {
     rows.set(c.client_id, list);
   }
 
-  return { clients: (clients.data ?? []) as PortalClient[], rows, boards: boardMap };
+  return {
+    clients: (clients.data ?? []) as PortalClient[],
+    rows,
+    boards: boardMap,
+    // Older databases have no status list: the table falls back to the built-in four.
+    statuses: statuses.error ? [] : (statuses.data ?? []).map((s) => ({ id: s.id, label: s.label, colour: s.colour })),
+  };
 }
 
 const urlClient = () => {
@@ -141,7 +150,7 @@ export default function PortalApp({ email }: { email: string }) {
   }, [data, client]);
   const board = useMemo(() => {
     const b = (client && data?.boards.get(client.id)) || emptyBoard();
-    return groupBy ? { ...b, groupBy } : b;
+    return { ...b, ...(groupBy ? { groupBy } : {}), statuses: data?.statuses };
   }, [client, data, groupBy]);
 
   return (
@@ -198,6 +207,7 @@ export default function PortalApp({ email }: { email: string }) {
               rows={data.rows.get(client.id) ?? []}
               board={board}
               onBoard={(b) => setGroupBy(b.groupBy)}
+              sortKey={`tcard-planner.portal.sort.${client.id}`}
             />
           </div>
         )}

@@ -1,3 +1,4 @@
+import { StatusPill } from '../statuses';
 import { useMemo, useState } from 'react';
 import type { Card, Client, LaneId, Project } from '../types';
 import {
@@ -5,7 +6,6 @@ import {
   CLIENT_NAME_MAX,
   STAGE_GROUP,
   STAGE_LABELS,
-  STATUS_LABELS,
   chargeableExpenses,
   formatMoney,
   projectTotal,
@@ -302,7 +302,7 @@ export default function ClientsView(props: Props) {
                     <li key={card.id} className={`split-card c-${card.colour} s-${card.status}`}>
                       <button type="button" className="split-card-open" onClick={() => onOpenCard(card.id)}>
                         <span className="split-card-title">{card.title || 'Untitled card'}</span>
-                        <span className={`pill p-${card.status}`}>{STATUS_LABELS[card.status]}</span>
+                        <StatusPill status={card.status} />
                         {card.estimate > 0 && <span className="split-card-est">{formatEstimate(card.estimate)}</span>}
                       </button>
                       <input

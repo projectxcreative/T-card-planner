@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { copyColumns, emptyBoard, type RowPatch, type TableRow } from '../../clientTable';
 import { useLookups } from '../../lookups';
+import { useStatuses } from '../../statuses';
 import { newCard, uid } from '../../store';
 import { dispatchBoardAction, useBoard } from '../../store/boardStore';
 import { usingSupabase } from '../../backend/supabase';
@@ -28,7 +29,9 @@ export default function StaffClientTable({ client, cards, presenting, onPresent,
   const { clients, projects, users, categoryOrder, clientOrder } = useLookups();
   const saved = useBoard((b) => b.clientBoards?.[client.id]);
   const boards = useBoard((b) => b.clientBoards);
+  const { options: statuses } = useStatuses();
   const board = saved ?? emptyBoard();
+  const tableBoard = useMemo(() => ({ ...board, statuses }), [board, statuses]);
   const widthKey = `tcard-planner.table.widths.${client.id}`;
   const [widths, setWidths] = useState<Record<string, number>>(() => {
     try {
@@ -88,7 +91,9 @@ export default function StaffClientTable({ client, cards, presenting, onPresent,
   );
 
   const setBoard = useCallback(
-    (next: ClientBoard) => dispatchBoardAction({ type: 'clientBoard', clientId: client.id, board: next }),
+    // The status list rides along for the table to draw; it isn't the board's to save.
+    ({ statuses: _statuses, ...next }: ClientBoard & { statuses?: unknown }) =>
+      dispatchBoardAction({ type: 'clientBoard', clientId: client.id, board: next }),
     [client.id],
   );
   const patchRow = useCallback((id: string, patch: RowPatch) => dispatchBoardAction({ type: 'update', id, patch }), []);
@@ -131,7 +136,8 @@ export default function StaffClientTable({ client, cards, presenting, onPresent,
     <div inert={locked || undefined}>
       <ClientTable
         rows={rows}
-        board={board}
+        board={tableBoard}
+        sortKey={`tcard-planner.table.sort.${client.id}`}
         presenting={presenting}
         readOnly={locked}
         people={people}

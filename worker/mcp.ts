@@ -29,8 +29,15 @@ const TIME_ZONE = 'Europe/London';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^([01]?\d|2[0-3]):([0-5]\d)$/;
-const STATUSES = ['todo', 'doing', 'blocked', 'done'] as const;
-type Status = (typeof STATUSES)[number];
+/** The built-in statuses, for a database that predates the editable list. */
+const DEFAULT_STATUSES = [
+  { id: 'todo', name: 'To do' },
+  { id: 'doing', name: 'In progress' },
+  { id: 'blocked', name: 'Blocked' },
+  { id: 'done', name: 'Done' },
+];
+const STATUS_HELP =
+  'Status name or id, as planner_lookups lists them (for example To do, In progress, Blocked, Done). "done" means finished.';
 
 const CORS = {
   'access-control-allow-origin': '*',
@@ -264,16 +271,18 @@ interface Lookups {
   projects: (Named & { client_id: string | null; stage: string; archived: boolean })[];
   categories: Named[];
   updateCategories: Named[];
+  statuses: Named[];
   team: Named[];
 }
 
 async function loadLookups(db: Db): Promise<Lookups> {
-  const [clients, projects, categories, updateCategories, team] = await Promise.all([
+  const [clients, projects, categories, updateCategories, team, statuses] = await Promise.all([
     db.request('clients?select=id,name,archived,retainer_hours&order=sort_order,name'),
     db.request('projects?select=id,title,client_id,stage,archived&order=title'),
     db.request('categories?select=id,label&order=sort_order'),
     db.request('update_categories?select=id,label&order=sort_order'),
     db.request('profiles?select=id,display_name&role=eq.staff&order=created_at'),
+    db.request('statuses?select=id,label&order=sort_order').catch(() => null),
   ]);
   return {
     clients: clients.map((r) => ({
@@ -292,6 +301,7 @@ async function loadLookups(db: Db): Promise<Lookups> {
     categories: categories.map((r) => ({ id: String(r.id), name: String(r.label || r.id) })),
     updateCategories: updateCategories.map((r) => ({ id: String(r.id), name: String(r.label || r.id) })),
     team: team.map((r) => ({ id: String(r.id), name: String(r.display_name || 'Team member') })),
+    statuses: statuses?.length ? statuses.map((r) => ({ id: String(r.id), name: String(r.label || r.id) })) : DEFAULT_STATUSES,
   };
 }
 
@@ -340,17 +350,21 @@ function minuteOfDay(value: unknown): number | null {
   return Number(m[1]) * 60 + Number(m[2]);
 }
 
-function status(value: unknown): Status {
+/** A status by id or name, from the planner's own list, with a few everyday
+ *  words for the built-in ones. */
+export function status(value: unknown, statuses: Named[] = DEFAULT_STATUSES): string {
   const s = String(value).trim().toLowerCase().replace(/[\s_-]+/g, '');
-  const alias: Record<string, Status> = {
+  const alias: Record<string, string> = {
     todo: 'todo', planned: 'todo', notstarted: 'todo', open: 'todo',
     doing: 'doing', inprogress: 'doing', started: 'doing',
     blocked: 'blocked', waiting: 'blocked', waitingonclient: 'blocked', onhold: 'blocked',
     done: 'done', complete: 'done', completed: 'done', finished: 'done',
   };
+  const exact = statuses.find((x) => x.id === String(value).trim() || x.name.toLowerCase().replace(/[\s_-]+/g, '') === s);
+  if (exact) return exact.id;
   const found = alias[s];
-  if (!found) throw new Error('status must be one of todo, doing, blocked or done.');
-  return found;
+  if (found && statuses.some((x) => x.id === found)) return found;
+  return resolve(statuses, value, 'status').id;
 }
 
 const escapeHtml = (s: string) =>
@@ -437,7 +451,7 @@ function cardFields(args: Record<string, unknown>, look: Lookups, current?: Reco
     row.title = t.slice(0, 500);
   }
   if (has('description')) row.description = args.description ? textToHtml(String(args.description)) : '';
-  if (has('status')) row.status = status(args.status);
+  if (has('status')) row.status = status(args.status, look.statuses);
   if (has('due_date')) row.due_date = day(args.due_date, 'due_date');
   if (has('scheduled_date')) row.lane = day(args.scheduled_date, 'scheduled_date') ?? 'backlog';
   if (has('start_time')) row.start_minute = minuteOfDay(args.start_time);
@@ -507,7 +521,7 @@ const CARD_PROPS: Record<string, Record<string, unknown>> = {
   client: { type: 'string', description: 'Client name (or id). Defaults to the project\'s client when a project is given.' },
   project: { type: 'string', description: 'Project name (or id).' },
   category: { type: 'string', description: 'Card category / colour label (or id).' },
-  status: { type: 'string', enum: [...STATUSES], description: 'todo (default), doing, blocked (waiting on someone) or done.' },
+  status: { type: 'string', description: `${STATUS_HELP} New cards start as To do.` },
   due_date: { type: 'string', description: 'Deadline, YYYY-MM-DD.' },
   scheduled_date: {
     type: 'string',
@@ -527,7 +541,7 @@ export const TOOLS: Tool[] = [
     name: 'planner_lookups',
     title: 'List clients, projects, categories and team',
     description:
-      "Lists the planner's clients, projects, card categories, time-log categories and team members, plus today's date. Use it to get exact names before creating or filtering cards.",
+      "Lists the planner's clients, projects, card categories, card statuses, time-log categories and team members, plus today's date. Use it to get exact names before creating or filtering cards.",
     inputSchema: {
       type: 'object',
       properties: { include_archived: { type: 'boolean', description: 'Include archived clients and projects.' } },
@@ -547,6 +561,7 @@ export const TOOLS: Tool[] = [
           .map((p) => ({ id: p.id, name: p.name, client: clientName(p.client_id), stage: p.stage })),
         categories: look.categories,
         time_log_categories: look.updateCategories,
+        statuses: look.statuses,
         team: look.team,
       };
     },
@@ -585,7 +600,7 @@ export const TOOLS: Tool[] = [
         search: { type: 'string', description: 'Words in the title.' },
         client: { type: 'string', description: 'Client name (or id).' },
         project: { type: 'string', description: 'Project name (or id).' },
-        status: { type: 'string', enum: [...STATUSES] },
+        status: { type: 'string', description: STATUS_HELP },
         date_from: { type: 'string', description: 'YYYY-MM-DD, inclusive.' },
         date_to: { type: 'string', description: 'YYYY-MM-DD, inclusive.' },
         backlog_only: { type: 'boolean', description: 'Only cards not yet scheduled on a day.' },
@@ -599,7 +614,7 @@ export const TOOLS: Tool[] = [
       const q: string[] = [`select=${CARD_COLUMNS}`];
       if (args.client) q.push(`client_id=eq.${encodeURIComponent(resolve(look.clients, args.client, 'client').id)}`);
       if (args.project) q.push(`project_id=eq.${encodeURIComponent(resolve(look.projects, args.project, 'project').id)}`);
-      if (args.status) q.push(`status=eq.${status(args.status)}`);
+      if (args.status) q.push(`status=eq.${encodeURIComponent(status(args.status, look.statuses))}`);
       else if (!args.include_done) q.push('status=neq.done');
       if (args.search) {
         const words = String(args.search).replace(/[*%,()"\\]/g, ' ').trim();

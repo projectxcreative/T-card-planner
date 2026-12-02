@@ -3,6 +3,7 @@ import type { CalendarFeed } from '../../feed';
 import type { M365 } from '../../m365';
 import type { Sync } from '../../sync';
 import CategoriesTab from './CategoriesTab';
+import StatusesTab from './StatusesTab';
 import ClientsTab from './ClientsTab';
 import CardsTab from './CardsTab';
 import CalendarTab from './CalendarTab';
@@ -14,6 +15,7 @@ import { usingSupabase } from '../../backend/supabase';
 export const SETTINGS_TABS = [
   { id: 'team', label: 'Team & boards' },
   { id: 'categories', label: 'Categories' },
+  { id: 'statuses', label: 'Statuses' },
   { id: 'clients', label: 'Clients' },
   { id: 'cards', label: 'Cards & updates' },
   { id: 'calendar', label: 'Calendar' },
@@ -99,6 +101,7 @@ export default function SettingsDialog({
         <div className="modal-body">
           {tab === 'team' && (usingSupabase ? <SupabaseTeamTab /> : <TeamTab sync={sync} />)}
           {tab === 'categories' && <CategoriesTab />}
+          {tab === 'statuses' && <StatusesTab />}
           {tab === 'clients' && <ClientsTab />}
           {tab === 'cards' && <CardsTab />}
           {tab === 'calendar' && <CalendarTab m365={m365} feed={feed} />}

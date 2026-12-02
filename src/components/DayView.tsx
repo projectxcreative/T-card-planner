@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Card, LaneId, Settings, Status } from '../types';
-import { BACKLOG, STATUS_LABELS, cardLoggedHours, categoryLabel, totalUpdateMinutes } from '../types';
+import { StatusPill } from '../statuses';
+import { BACKLOG, cardLoggedHours, categoryLabel, totalUpdateMinutes } from '../types';
 import { useCategories } from '../categories';
 import { useLookups } from '../lookups';
 import { ClientChips } from './TCard';
@@ -683,7 +684,7 @@ export default function DayView(props: Props) {
                     {project && <span className="loose-project">{project.title}</span>}
                     <strong>{card.title || 'Untitled card'}</strong>
                     <span className="loose-meta">
-                      <span className={`pill p-${card.status}`}>{STATUS_LABELS[card.status]}</span>
+                      <StatusPill status={card.status} />
                       {card.start != null && lane === day && (
                         <span className="pill">{formatTime(card.start)}</span>
                       )}
