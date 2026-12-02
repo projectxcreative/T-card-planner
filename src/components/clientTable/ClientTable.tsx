@@ -141,7 +141,8 @@ function Cell(props: {
 }) {
   const { col, row, editable, people, onSet, onPick } = props;
   const value = col.get(row);
-  const canEdit = editable && !!col.set && !(col.id === 'visible' && !row.shareable);
+  const canEdit =
+    editable && !!col.set && !(col.id === 'visible' && !row.shareable) && !(col.type === 'person' && people.length === 0);
 
   switch (col.type) {
     case 'label': {
@@ -322,6 +323,9 @@ export default function ClientTable(props: Props) {
       />
     ) : null;
   const editable = !readOnly && !portal && !!onRow;
+  /** A client's view where cells can still be changed (a public edit link):
+   *  values only, never the table's shape or its items. */
+  const cellsEditable = editable || (portal && !readOnly && !!onRow);
   const [shut, setShut] = useState<Set<string>>(new Set());
   const [pop, setPop] = useState<
     | { kind: 'pick'; anchor: HTMLElement; col: ColumnDef; row: TableRow }
@@ -580,7 +584,7 @@ export default function ClientTable(props: Props) {
                             key={c.id}
                             col={c}
                             row={r}
-                            editable={editable}
+                            editable={cellsEditable}
                             people={people}
                             onSet={(v) => c.set && onRow?.(r.id, c.set(r, v))}
                             onPick={(anchor) => setPop({ kind: 'pick', anchor, col: c, row: r })}
@@ -677,7 +681,7 @@ export default function ClientTable(props: Props) {
               Clear
             </button>
           )}
-          {!pop.col.builtin && (
+          {!pop.col.builtin && editable && (
             <button type="button" className="ct-linkish" onClick={() => setPop({ kind: 'column', anchor: pop.anchor, col: pop.col })}>
               Edit labels
             </button>

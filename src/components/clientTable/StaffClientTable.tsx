@@ -145,7 +145,7 @@ export default function StaffClientTable({ client, cards, presenting, onPresent,
       />
       {pop?.kind === 'share' && (
         <Popover anchor={pop.anchor} onClose={() => setPop(null)} width={320}>
-          <SharePanel clientId={client.id} clientName={client.name} />
+          <SharePanel clientId={client.id} clientName={client.name} board={board} onBoard={setBoard} />
         </Popover>
       )}
       {pop?.kind === 'copy' && (

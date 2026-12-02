@@ -1,8 +1,37 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { inviteUser, listClientAccess, removeClientAccess, type ClientAccess } from '../../backend/supabase';
+import type { ClientBoard, PublicMode } from '../../types';
+import { newShareToken, shareUrl } from './PublicBoard';
+
+const MODES: [PublicMode, string][] = [
+  ['off', 'Off'],
+  ['view', 'Can view'],
+  ['edit', 'Can edit'],
+];
 
 /** Who can open this client's board, and a way to invite someone else. */
-export default function SharePanel({ clientId, clientName }: { clientId: string; clientName: string }) {
+export default function SharePanel(props: {
+  clientId: string;
+  clientName: string;
+  board: ClientBoard;
+  onBoard: (board: ClientBoard) => void;
+}) {
+  const { clientId, clientName, board, onBoard } = props;
+  const mode = board.publicMode ?? 'off';
+  const [copied, setCopied] = useState(false);
+  const [renewing, setRenewing] = useState(false);
+  const setMode = (next: PublicMode) =>
+    onBoard({ ...board, publicMode: next, publicToken: next === 'off' ? board.publicToken ?? null : board.publicToken || newShareToken() });
+  const link = board.publicToken ? shareUrl(board.publicToken) : '';
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  };
   const [people, setPeople] = useState<ClientAccess[] | null>(null);
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
@@ -91,6 +120,49 @@ export default function SharePanel({ clientId, clientName }: { clientId: string;
       <p className="ct-note">
         They get an email link, no password. They see only cards ticked “Client can see”, and never internal columns.
       </p>
+
+      <div className="ct-public">
+        <h4 className="ct-pop-title">Public link</h4>
+        <div className="ct-seg" role="group" aria-label="Public link">
+          {MODES.map(([id, label]) => (
+            <button key={id} type="button" className={id === mode ? 'is-on' : ''} aria-pressed={id === mode} onClick={() => setMode(id)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {mode !== 'off' && link && (
+          <>
+            <div className="ct-link-row">
+              <input className="ct-text" readOnly value={link} aria-label="Public link" onFocus={(e) => e.target.select()} />
+              <button type="button" className="ghost" onClick={() => void copy()}>
+                {copied ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+            <p className="ct-note">
+              {mode === 'edit'
+                ? 'Anyone with this link can change status, due dates and your custom columns, without signing in. They can’t rename, add or delete items.'
+                : 'Anyone with this link can see the board without signing in.'}{' '}
+              Only cards ticked “Client can see” show, never internal columns.
+            </p>
+            {renewing ? (
+              <button
+                type="button"
+                className="ghost danger"
+                onClick={() => {
+                  onBoard({ ...board, publicToken: newShareToken() });
+                  setRenewing(false);
+                }}
+              >
+                Make a new link (the old one stops working)
+              </button>
+            ) : (
+              <button type="button" className="ct-linkish" onClick={() => setRenewing(true)}>
+                Make a new link…
+              </button>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }
