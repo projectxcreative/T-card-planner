@@ -32,6 +32,7 @@ import {
   type WorkspaceKind,
 } from './auth.ts';
 import { fileIdFrom, handleFile, listFiles } from './files.ts';
+import { handleMcp, isMcpPath } from './mcp.ts';
 import {
   DEFAULT_FEED_OPTIONS,
   isValidTimeZone,
@@ -52,6 +53,9 @@ export interface Env {
   ACCESS_AUD?: string;
   ACCESS_EMAILS?: string;
   ASSETS: Fetcher;
+  /** The Supabase project the MCP connector reads and writes (public values). */
+  SUPABASE_URL?: string;
+  SUPABASE_PUBLISHABLE_KEY?: string;
 }
 
 interface StoredBoard {
@@ -760,6 +764,9 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
+
+    // The MCP connector signs callers in with Supabase, not Access.
+    if (isMcpPath(path)) return handleMcp(request, env);
 
     if (path.startsWith('/calendar/')) {
       const feedMatch = FEED_PATH.exec(path);

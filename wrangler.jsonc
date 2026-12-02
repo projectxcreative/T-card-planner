@@ -36,6 +36,13 @@
 
   // REQUIRED: the deploy fails until `id` is a real namespace id.
   //   npx wrangler kv namespace create BOARD
+  // Public values (the same ones the app is built with, see .env): the MCP
+  // connector at /mcp uses them to reach the database as whoever signed in.
+  "vars": {
+    "SUPABASE_URL": "https://vcowgdfmusjonkwajmeb.supabase.co",
+    "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_bxNqLJ59amMJ6hrZaCwA6w_kn1F3YYP"
+  },
+
   "kv_namespaces": [
     {
       "binding": "BOARD",
