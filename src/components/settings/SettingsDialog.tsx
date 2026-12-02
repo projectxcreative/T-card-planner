@@ -8,6 +8,8 @@ import CardsTab from './CardsTab';
 import CalendarTab from './CalendarTab';
 import BackupTab from './BackupTab';
 import TeamTab from './TeamTab';
+import SupabaseTeamTab from './SupabaseTeamTab';
+import { usingSupabase } from '../../backend/supabase';
 
 export const SETTINGS_TABS = [
   { id: 'team', label: 'Team & boards' },
@@ -95,7 +97,7 @@ export default function SettingsDialog({
         </div>
 
         <div className="modal-body">
-          {tab === 'team' && <TeamTab sync={sync} />}
+          {tab === 'team' && (usingSupabase ? <SupabaseTeamTab /> : <TeamTab sync={sync} />)}
           {tab === 'categories' && <CategoriesTab />}
           {tab === 'clients' && <ClientsTab />}
           {tab === 'cards' && <CardsTab />}

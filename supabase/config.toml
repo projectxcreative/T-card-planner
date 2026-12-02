@@ -1,0 +1,4 @@
+# Only the settings this repo relies on. Calendar apps fetch the feed without
+# a login, so it checks its own token instead of a Supabase JWT.
+[functions.calendar-feed]
+verify_jwt = false

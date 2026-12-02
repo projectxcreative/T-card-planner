@@ -7,3 +7,6 @@ dist
 # Local Worker secrets
 .dev.vars
 .wrangler
+
+# Supabase CLI link state
+supabase/.temp/
