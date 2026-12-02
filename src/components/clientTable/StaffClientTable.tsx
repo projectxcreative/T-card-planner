@@ -29,6 +29,40 @@ export default function StaffClientTable({ client, cards, presenting, onPresent,
   const saved = useBoard((b) => b.clientBoards?.[client.id]);
   const boards = useBoard((b) => b.clientBoards);
   const board = saved ?? emptyBoard();
+  const widthKey = `tcard-planner.table.widths.${client.id}`;
+  const [widths, setWidths] = useState<Record<string, number>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(widthKey) ?? '{}') ?? {};
+    } catch {
+      return {};
+    }
+  });
+  // Another client's table keeps its own widths.
+  const [widthsFor, setWidthsFor] = useState(client.id);
+  if (widthsFor !== client.id) {
+    setWidthsFor(client.id);
+    try {
+      setWidths(JSON.parse(localStorage.getItem(widthKey) ?? '{}') ?? {});
+    } catch {
+      setWidths({});
+    }
+  }
+  const setWidth = useCallback(
+    (id: string, width: number) => {
+      setWidths((current) => {
+        const next = { ...current };
+        if (width > 0) next[id] = width;
+        else delete next[id];
+        try {
+          localStorage.setItem(widthKey, JSON.stringify(next));
+        } catch {
+          // private mode: widths last until the page is closed
+        }
+        return next;
+      });
+    },
+    [widthKey],
+  );
   const [pop, setPop] = useState<{ kind: 'share' | 'copy'; anchor: HTMLElement } | null>(null);
 
   const rows: TableRow[] = useMemo(
@@ -106,6 +140,8 @@ export default function StaffClientTable({ client, cards, presenting, onPresent,
         onAdd={addRow}
         onOpen={onOpenCard}
         actions={actions}
+        widths={widths}
+        onWidth={locked ? undefined : setWidth}
       />
       {pop?.kind === 'share' && (
         <Popover anchor={pop.anchor} onClose={() => setPop(null)} width={320}>
