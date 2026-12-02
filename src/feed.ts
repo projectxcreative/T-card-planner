@@ -14,6 +14,8 @@
  * board's cards, which is why replacing it has to be one button away.
  */
 
+import { usingSupabase } from './backend/supabase';
+import { supabaseFeedCall } from './backend/feed';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { authHeaders } from './sync';
 
@@ -100,6 +102,24 @@ export function useCalendarFeed(enabled: boolean): CalendarFeed {
   const call = useCallback(
     async (init: RequestInit, quiet = false): Promise<boolean> => {
       if (!quiet) setBusy(true);
+      if (usingSupabase) {
+        try {
+          const next = await supabaseFeedCall(
+            init.method ?? 'GET',
+            typeof init.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : null,
+          );
+          if (!live.current) return true;
+          setFeed(next);
+          setStatus('ready');
+          setError(null);
+          return true;
+        } catch (failure) {
+          if (live.current) setError(failure instanceof Error ? failure.message : 'Could not reach Supabase.');
+          return false;
+        } finally {
+          if (live.current && !quiet) setBusy(false);
+        }
+      }
       try {
         const response = await fetch('/api/calendar', {
           ...init,

@@ -12,7 +12,8 @@
     "deploy": "npm run build && wrangler deploy",
     "deploy:demo": "npm run build && wrangler deploy --config wrangler.demo.jsonc",
     "deploy:all": "npm run build && wrangler deploy && wrangler deploy --config wrangler.demo.jsonc",
-    "test:db": "supabase/tests/run.sh"
+    "test:db": "supabase/tests/run.sh",
+    "sync:functions": "cp worker/calendar.ts supabase/functions/_shared/calendar.ts"
   },
   "repository": {
     "type": "git",

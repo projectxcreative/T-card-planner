@@ -76,10 +76,43 @@ files themselves are copied from KV to Storage as a separate step.
 
 Without them the app runs on the Cloudflare Worker exactly as before.
 
-## Still to do in phase 1
+## Edge Functions
 
-- Team management screen: invite and remove staff through Supabase (for now,
-  invite in the Supabase dashboard).
-- Upload new attachments to Storage (they stay on the device for now), copy existing files from KV, and rewrite `/api/files/<id>`
-  image links inside card and project descriptions.
-- Move the ICS calendar feed and its token check to a Supabase Edge Function.
+| Function | What it does | Deploy |
+| --- | --- | --- |
+| `invite-user` | Staff invite a team member or a client login by email (Settings › Team) | `npx supabase functions deploy invite-user` |
+| `calendar-feed` | Serves the subscribable `.ics` feed; checks its own token, so no login | `npx supabase functions deploy calendar-feed --no-verify-jwt` |
+
+Once per computer, before deploying: `npx supabase login`, then
+`npx supabase link --project-ref vcowgdfmusjonkwajmeb`.
+
+`calendar-feed` renders with a copy of `worker/calendar.ts` in
+`functions/_shared/`. After changing the original, run `npm run sync:functions`;
+`npm test` fails while the two differ.
+
+## Switching the live site over
+
+Do these in one sitting. The old board keeps running until step 6.
+
+1. **Functions:** deploy both (table above).
+2. **Final data:** on the live site, Settings › Backup › *Export a backup*.
+   In the Supabase build, Settings › Backup › *Import* it.
+3. **Files:** copy attachments from KV to Storage on your own computer:
+   ```bash
+   OLD_URL=https://<live address> OLD_EMAIL=<login> OLD_PASSWORD='<password>' \
+   SUPABASE_URL=https://vcowgdfmusjonkwajmeb.supabase.co SUPABASE_SECRET_KEY=<new secret key> \
+   node scripts/copy-files-to-supabase.mjs
+   ```
+   Create a secret key just for this and delete it afterwards.
+4. **Auth URLs:** in Authentication › URL Configuration set the Site URL to
+   the live address.
+5. **Build settings:** in the Cloudflare Worker's build settings, add the
+   variables `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` (the values
+   in `.env.supabase`). Cloudflare keeps hosting the app's files; the Worker's
+   own API and KV simply stop being used.
+6. **Merge** the PR. The next deploy is the Supabase version.
+7. **Calendar:** in Settings, turn the feed on again and resubscribe Outlook
+   to the new link. The old link stops updating.
+8. Remove Cloudflare Access from the domain, if it is still there.
+
+Keep the KV namespace for a few weeks as a fallback before deleting it.

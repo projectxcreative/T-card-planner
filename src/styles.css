@@ -3596,3 +3596,5 @@ button.chip:hover { transform: translateY(-1px); }
 }
 .sign-in form { display: grid; gap: 8px; width: 100%; }
 .sign-in input { width: 100%; }
+.team-list { list-style: none; padding: 0; display: grid; gap: 6px; }
+.team-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
