@@ -51,7 +51,11 @@ export function isMcpPath(path: string): boolean {
   return path === MCP_PATH || path === `${MCP_PATH}/` || path.startsWith(PRM_PATH) || path.startsWith(AS_PATH);
 }
 
-export async function handleMcp(request: Request, env: McpEnv, fetcher: typeof fetch = fetch): Promise<Response> {
+// Workers' fetch throws "Illegal invocation" when called as a method of
+// another object (as Db does), so the default is a plain wrapper.
+const plainFetch: typeof fetch = (input, init) => fetch(input, init);
+
+export async function handleMcp(request: Request, env: McpEnv, fetcher: typeof fetch = plainFetch): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
