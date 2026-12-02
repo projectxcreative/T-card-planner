@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { sendSignInLink } from '../backend/supabase';
+import { rememberReturnPath } from '../returnPath';
 
 /** The door in front of the board: an email address, and a link sent to it. */
 export default function SignIn() {
@@ -13,6 +14,7 @@ export default function SignIn() {
     if (!address) return;
     setState('sending');
     setError(null);
+    rememberReturnPath();
     const problem = await sendSignInLink(address);
     if (problem) {
       setError(problem);

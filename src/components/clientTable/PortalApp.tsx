@@ -3,6 +3,7 @@ import { signOut, supabase } from '../../backend/supabase';
 import { emptyBoard, type TableRow } from '../../clientTable';
 import type { ClientBoard, FieldValue, Status, TableColumn } from '../../types';
 import ClientTable from './ClientTable';
+import { parseRoute, portalClient } from '../../route';
 
 interface PortalClient {
   id: string;
@@ -80,11 +81,19 @@ async function loadPortal(): Promise<Loaded> {
   return { clients: (clients.data ?? []) as PortalClient[], rows, boards: boardMap };
 }
 
+const urlClient = () => {
+  const route = parseRoute(window.location.pathname, window.location.search);
+  return route.view === 'clients' ? route.clientId : null;
+};
+
 /** What a client sees when they sign in: their own board, read-only. */
 export default function PortalApp({ email }: { email: string }) {
   const [data, setData] = useState<Loaded | null>(null);
   const [failed, setFailed] = useState(false);
-  const [picked, setPicked] = useState<string | null>(null);
+  // Each client's board has its own address, /clients/<id>, so it can be
+  // bookmarked. A client can only ever be shown their own: anything else in the
+  // URL falls back to the first board they're allowed to see.
+  const [picked, setPicked] = useState<string | null>(() => urlClient());
   /** Grouping is theirs to change while they look, without saving it. */
   const [groupBy, setGroupBy] = useState<string | null>(null);
 
@@ -108,7 +117,28 @@ export default function PortalApp({ email }: { email: string }) {
     };
   }, [refresh]);
 
-  const client = data?.clients.find((c) => c.id === picked) ?? data?.clients[0] ?? null;
+  const allowed = useMemo(() => (data?.clients ?? []).map((c) => c.id), [data]);
+  const shownId = portalClient(picked, allowed);
+  const client = data?.clients.find((c) => c.id === shownId) ?? null;
+
+  useEffect(() => {
+    const onPop = () => {
+      setPicked(urlClient());
+      setGroupBy(null);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  // Keep the address bar on the board that's showing.
+  useEffect(() => {
+    if (!data) return;
+    const path = client ? `/clients/${encodeURIComponent(client.id)}` : '/';
+    if (window.location.pathname + window.location.search !== path) {
+      window.history.replaceState(window.history.state, '', path);
+    }
+    document.title = client ? `${client.name} · Project X Creative` : 'Project X Creative';
+  }, [data, client]);
   const board = useMemo(() => {
     const b = (client && data?.boards.get(client.id)) || emptyBoard();
     return groupBy ? { ...b, groupBy } : b;
@@ -129,6 +159,7 @@ export default function PortalApp({ email }: { email: string }) {
             aria-label="Client"
             onChange={(e) => {
               setPicked(e.target.value);
+              window.history.pushState(null, '', `/clients/${encodeURIComponent(e.target.value)}`);
               setGroupBy(null);
             }}
           >

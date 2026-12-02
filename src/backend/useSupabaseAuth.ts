@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { loadProfile, supabase, type Profile } from './supabase';
+import { restoreReturnPath } from '../returnPath';
 
 export type AuthState =
   | { status: 'disabled' }
@@ -30,7 +31,10 @@ export function useSupabaseAuth(): AuthState {
       } catch {
         profile = null;
       }
-      if (!cancelled) setState({ status: 'signed-in', session, profile });
+      if (cancelled) return;
+      // Back from the emailed link: go to the page they were opening.
+      restoreReturnPath();
+      setState({ status: 'signed-in', session, profile });
     };
 
     supabase.auth.getSession().then(({ data }) => apply(data.session));
