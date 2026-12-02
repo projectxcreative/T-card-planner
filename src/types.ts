@@ -518,7 +518,68 @@ export interface Card {
   attachments: Attachment[];
   createdAt: string;
   updatedAt: string;
+  /** Shown to the card's client (its first client) in their sign-in view. */
+  clientVisible?: boolean;
+  /** Values for the owning client's custom table columns, by column id. */
+  fields?: Record<string, FieldValue>;
+  /** Order in the client's table view. */
+  boardPosition?: number;
 }
+
+/* ---------- client table view ---------- */
+
+export const TABLE_COLUMN_TYPES = ['label', 'text', 'number', 'date', 'check', 'person', 'link'] as const;
+export type TableColumnType = (typeof TABLE_COLUMN_TYPES)[number];
+
+export const TABLE_COLUMN_TYPE_LABELS: Record<TableColumnType, string> = {
+  label: 'Coloured labels',
+  text: 'Text',
+  number: 'Number',
+  date: 'Date',
+  check: 'Checkbox',
+  person: 'Person',
+  link: 'Link',
+};
+
+export interface LabelOption {
+  id: string;
+  label: string;
+  colour: string;
+}
+
+/** A custom column on one client's table. */
+export interface TableColumn {
+  id: string;
+  name: string;
+  type: TableColumnType;
+  /** For 'label' columns. */
+  options: LabelOption[];
+  /** Never shown to the client. */
+  internal: boolean;
+}
+
+/** A label option id, text, a number, a `YYYY-MM-DD` date, a tick, a user id
+ *  or a URL, depending on the column's type. */
+export type FieldValue = string | number | boolean;
+
+/** The built-in columns every client table offers, by id. */
+export const BUILTIN_COLUMNS = ['status', 'due', 'assignee', 'estimate', 'project', 'visible'] as const;
+export type BuiltinColumnId = (typeof BUILTIN_COLUMNS)[number];
+
+/** Group by a label column's id, or one of these. */
+export const GROUP_MONTH = 'month';
+export const GROUP_STATUS = 'status';
+export const GROUP_NONE = 'none';
+
+export interface ClientBoard {
+  groupBy: string;
+  /** Column ids in display order: built-in and custom together. */
+  order: string[];
+  hidden: string[];
+  columns: TableColumn[];
+}
+
+export const TABLE_COLUMN_NAME_MAX = 60;
 
 /** Lane ids are either a day key (`YYYY-MM-DD`) or the backlog. */
 export const BACKLOG = 'backlog';
@@ -548,6 +609,8 @@ export interface BoardState {
    * Calendar entries whose card is gone, waiting to be taken off the calendar.
    */
   orphanedEvents: string[];
+  /** Each client's table layout and custom columns, by client id. */
+  clientBoards?: Record<string, ClientBoard>;
 }
 
 /* ---------- users & workspaces ---------- */

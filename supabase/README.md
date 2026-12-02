@@ -13,6 +13,7 @@ here changes it yet.
 | `migrations/20261125000100_access_rules.sql` | Row-level security: staff see everything; clients see only the `portal_*` views, filtered to their own client |
 | `migrations/20261125000200_storage.sql` | Private `attachments` bucket; clients can download only files shared on cards shared with them |
 | `migrations/20261125000300_realtime.sql` | Live updates between signed-in devices |
+| `migrations/20261202100000_client_tables.sql` | Client table view: per-client custom columns and values, table layout, the client's read-only `portal_*` views, and `client_access()` for the Share list |
 | `tests/run.sh` | Spins up a throwaway local Postgres, applies the migrations, runs the tests |
 | `../scripts/board-to-sql.mjs` | Converts a board export (Settings → Backup) into SQL for the new tables |
 

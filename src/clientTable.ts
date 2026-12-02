@@ -1,0 +1,293 @@
+/**
+ * The logic behind the client table view: which columns a client's table has,
+ * in what order, and how its rows fall into groups. Pure functions, shared by
+ * the staff table and the client's own sign-in view.
+ */
+import {
+  BUILTIN_COLUMNS,
+  GROUP_MONTH,
+  GROUP_NONE,
+  GROUP_STATUS,
+  STATUSES,
+  STATUS_LABELS,
+  type Card,
+  type ClientBoard,
+  type FieldValue,
+  type LabelOption,
+  type Status,
+  type TableColumn,
+  type TableColumnType,
+} from './types';
+
+/** One line of the table: a card, as much of it as the viewer may see. */
+export interface TableRow {
+  id: string;
+  title: string;
+  status: Status;
+  dueDate: string | null;
+  assigneeId: string | null;
+  estimate: number;
+  projectTitle: string;
+  clientVisible: boolean;
+  /** Whether this client owns the card, and so whether sharing it with them
+   *  means anything. */
+  shareable: boolean;
+  fields: Record<string, FieldValue>;
+  position: number;
+  createdAt: string;
+}
+
+export type RowPatch = Partial<
+  Pick<Card, 'title' | 'status' | 'dueDate' | 'assigneeId' | 'estimate' | 'clientVisible' | 'fields' | 'boardPosition'>
+>;
+
+export const STATUS_COLOURS: Record<Status, string> = {
+  todo: '#8b98a9',
+  doing: '#2179c8',
+  blocked: '#d84630',
+  done: '#6f9c22',
+};
+
+export const STATUS_OPTIONS: LabelOption[] = STATUSES.map((s) => ({
+  id: s,
+  label: STATUS_LABELS[s],
+  colour: STATUS_COLOURS[s],
+}));
+
+/** Colours offered to new label options, in order. */
+export const LABEL_PALETTE = ['#2179c8', '#0f8f8a', '#7b4a9e', '#b81f6a', '#c68512', '#6f9c22', '#d84630', '#64748b'];
+
+export interface ColumnDef {
+  id: string;
+  name: string;
+  type: TableColumnType;
+  options: LabelOption[];
+  internal: boolean;
+  builtin: boolean;
+  unit?: string;
+  get: (row: TableRow) => FieldValue | null;
+  /** The change that sets this cell, or null when it can't be edited. */
+  set: ((row: TableRow, value: FieldValue | null) => RowPatch) | null;
+}
+
+const BUILTINS: Record<(typeof BUILTIN_COLUMNS)[number], Omit<ColumnDef, 'id'>> = {
+  status: {
+    name: 'Status',
+    type: 'label',
+    options: STATUS_OPTIONS,
+    internal: false,
+    builtin: true,
+    get: (r) => r.status,
+    set: (_r, v) => ({ status: (STATUSES as readonly string[]).includes(String(v)) ? (v as Status) : 'todo' }),
+  },
+  due: {
+    name: 'Due date',
+    type: 'date',
+    options: [],
+    internal: false,
+    builtin: true,
+    get: (r) => r.dueDate,
+    set: (_r, v) => ({ dueDate: typeof v === 'string' && v ? v : null }),
+  },
+  assignee: {
+    name: 'Owner',
+    type: 'person',
+    options: [],
+    internal: false,
+    builtin: true,
+    get: (r) => r.assigneeId,
+    set: (_r, v) => ({ assigneeId: typeof v === 'string' && v ? v : null }),
+  },
+  estimate: {
+    name: 'Estimate',
+    type: 'number',
+    options: [],
+    internal: true,
+    builtin: true,
+    unit: 'h',
+    get: (r) => (r.estimate ? r.estimate : null),
+    set: (_r, v) => ({ estimate: Math.max(0, Number(v) || 0) }),
+  },
+  project: {
+    name: 'Project',
+    type: 'text',
+    options: [],
+    internal: false,
+    builtin: true,
+    get: (r) => r.projectTitle || null,
+    set: null,
+  },
+  visible: {
+    name: 'Client can see',
+    type: 'check',
+    options: [],
+    internal: true,
+    builtin: true,
+    get: (r) => r.clientVisible,
+    set: (r, v) => (r.shareable ? { clientVisible: v === true } : {}),
+  },
+};
+
+/** Built-in columns a client's own view can show (it has no estimates, no
+ *  sharing ticks, and can't look up staff names). */
+export const PORTAL_BUILTINS = ['status', 'due', 'project'];
+
+function customDef(col: TableColumn): ColumnDef {
+  return {
+    id: col.id,
+    name: col.name || 'Untitled',
+    type: col.type,
+    options: col.options,
+    internal: col.internal,
+    builtin: false,
+    get: (r) => r.fields[col.id] ?? null,
+    set: (r, v) => {
+      const fields = { ...r.fields };
+      if (v === null || v === '' || (col.type === 'check' && v === false)) delete fields[col.id];
+      else fields[col.id] = v;
+      return { fields };
+    },
+  };
+}
+
+export function emptyBoard(): ClientBoard {
+  return { groupBy: GROUP_STATUS, order: [], hidden: [], columns: [] };
+}
+
+/**
+ * Every column the table has, in display order: the board's saved order
+ * first, then anything it doesn't mention yet (built-ins, then new custom
+ * columns). `portal` limits the built-ins to the ones a client can see.
+ */
+export function allColumns(board: ClientBoard, portal = false): ColumnDef[] {
+  const defs = new Map<string, ColumnDef>();
+  for (const id of BUILTIN_COLUMNS) {
+    if (portal && !PORTAL_BUILTINS.includes(id)) continue;
+    defs.set(id, { id, ...BUILTINS[id] });
+  }
+  for (const col of board.columns) if (!(portal && col.internal)) defs.set(col.id, customDef(col));
+
+  const out: ColumnDef[] = [];
+  for (const id of board.order) {
+    const def = defs.get(id);
+    if (def) {
+      out.push(def);
+      defs.delete(id);
+    }
+  }
+  // Unplaced: status first, custom columns next to it, the rest after.
+  const rest = [...defs.values()];
+  const status = rest.filter((d) => d.id === 'status');
+  const custom = rest.filter((d) => !d.builtin);
+  const other = rest.filter((d) => d.builtin && d.id !== 'status');
+  return [...out, ...status, ...custom, ...other];
+}
+
+/** What the viewer sees: hidden columns dropped, and internal ones too while
+ *  presenting. */
+export function shownColumns(board: ClientBoard, opts: { presenting?: boolean; portal?: boolean } = {}): ColumnDef[] {
+  return allColumns(board, opts.portal).filter(
+    (c) => !board.hidden.includes(c.id) && !(opts.presenting && c.internal),
+  );
+}
+
+/** The ways a table can be grouped: [id, label]. */
+export function groupChoices(board: ClientBoard, portal = false): [string, string][] {
+  const labels = allColumns(board, portal)
+    .filter((c) => !c.builtin && c.type === 'label')
+    .map((c): [string, string] => [c.id, c.name]);
+  return [...labels, [GROUP_MONTH, 'Month'], [GROUP_STATUS, 'Status'], [GROUP_NONE, 'None']];
+}
+
+export function effectiveGroupBy(board: ClientBoard, portal = false): string {
+  return groupChoices(board, portal).some(([id]) => id === board.groupBy) ? board.groupBy : GROUP_STATUS;
+}
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+export const monthKey = (date: string | null) => (date && /^\d{4}-\d{2}/.test(date) ? date.slice(0, 7) : '');
+export const monthName = (key: string) => (key ? `${MONTHS[Number(key.slice(5, 7)) - 1]} ${key.slice(0, 4)}` : 'No date');
+
+export interface Group {
+  key: string;
+  name: string;
+  colour: string;
+  rows: TableRow[];
+}
+
+export function sortRows(rows: TableRow[]): TableRow[] {
+  return [...rows].sort((a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+}
+
+const MONTH_COLOURS = ['#0f8f8a', '#7b4a9e', '#b81f6a', '#2179c8', '#c68512', '#6f9c22', '#d84630'];
+
+export function groupRows(rows: TableRow[], board: ClientBoard, portal = false): Group[] {
+  const sorted = sortRows(rows);
+  const by = effectiveGroupBy(board, portal);
+  if (by === GROUP_NONE) return [{ key: '*', name: 'All items', colour: '#64748b', rows: sorted }];
+  if (by === GROUP_MONTH) {
+    const keys = [...new Set(sorted.map((r) => monthKey(r.dueDate)))].sort((a, b) => (a || '9999') .localeCompare(b || '9999'));
+    return keys.map((key, i) => ({
+      key,
+      name: monthName(key),
+      colour: key ? MONTH_COLOURS[i % MONTH_COLOURS.length] : '#8b98a9',
+      rows: sorted.filter((r) => monthKey(r.dueDate) === key),
+    }));
+  }
+  const col = allColumns(board, portal).find((c) => c.id === by)!;
+  const groups: Group[] = col.options.map((o) => ({
+    key: o.id,
+    name: o.label || 'Untitled',
+    colour: o.colour,
+    rows: sorted.filter((r) => col.get(r) === o.id),
+  }));
+  const known = new Set(col.options.map((o) => o.id));
+  const rest = sorted.filter((r) => !known.has(String(col.get(r) ?? '')));
+  if (rest.length || by !== GROUP_STATUS) {
+    groups.push({ key: '', name: `No ${col.name.toLowerCase()}`, colour: '#8b98a9', rows: rest });
+  }
+  // Keep empty label groups as drop targets, but don't let a long list of
+  // unused options swamp the page in client view.
+  return portal ? groups.filter((g) => g.rows.length) : groups;
+}
+
+/** The change that moves a row into a group. */
+export function groupPatch(row: TableRow, board: ClientBoard, key: string): RowPatch {
+  const by = effectiveGroupBy(board);
+  if (by === GROUP_NONE) return {};
+  if (by === GROUP_MONTH) {
+    if (!key) return { dueDate: null };
+    if (monthKey(row.dueDate) === key) return {};
+    const [y, m] = key.split('-').map(Number);
+    const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const day = Math.min(Number(row.dueDate?.slice(8, 10)) || 1, last);
+    return { dueDate: `${key}-${String(day).padStart(2, '0')}` };
+  }
+  const col = allColumns(board).find((c) => c.id === by);
+  return col?.set ? col.set(row, key || null) : {};
+}
+
+/** Rows in the order they now go, renumbered: the patches for the ones that
+ *  moved. */
+export function renumber(ordered: TableRow[]): { id: string; position: number }[] {
+  const out: { id: string; position: number }[] = [];
+  ordered.forEach((r, i) => {
+    if (r.position !== i) out.push({ id: r.id, position: i });
+  });
+  return out;
+}
+
+/** A copy of another client's columns, with fresh ids, for a new board. */
+export function copyColumns(from: ClientBoard, makeId: () => string): ClientBoard {
+  const ids = new Map<string, string>();
+  const columns = from.columns.map((c) => {
+    const id = makeId();
+    ids.set(c.id, id);
+    return { ...c, id, options: c.options.map((o) => ({ ...o })) };
+  });
+  return {
+    groupBy: ids.get(from.groupBy) ?? from.groupBy,
+    order: from.order.map((id) => ids.get(id) ?? id),
+    hidden: from.hidden.map((id) => ids.get(id) ?? id),
+    columns,
+  };
+}

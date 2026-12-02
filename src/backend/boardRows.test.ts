@@ -94,3 +94,40 @@ test('indexRows groups fetched rows by primary key', () => {
   assert.ok(rows.cards.has('a'));
   assert.equal(emptyRows().cards.size, 0);
 });
+
+test('client table columns and values round-trip, and deleting a column drops its values', () => {
+  const board = fixture();
+  board.clientBoards = {
+    cl2: {
+      groupBy: 'col1',
+      order: ['status', 'col1', 'col2'],
+      hidden: ['estimate'],
+      columns: [
+        { id: 'col1', name: 'Subject area', type: 'label', options: [{ id: 'o1', label: 'SEO', colour: '#0f8f8a' }], internal: false },
+        { id: 'col2', name: 'Cost', type: 'number', options: [], internal: true },
+      ],
+    },
+    gone: { groupBy: 'status', order: [], hidden: [], columns: [] },
+  };
+  board.cards.k1.fields = { col1: 'o1', col2: 250, stray: 'x' };
+  board.cards.k1.clientVisible = true;
+  board.cards.k1.boardPosition = 3;
+  const first = boardToRows(board);
+  assert.equal(first.client_boards.size, 1, 'boards for deleted clients are dropped');
+  assert.equal(first.client_columns.size, 2);
+  assert.equal(first.card_field_values.size, 2, 'values for unknown columns are dropped');
+  assert.equal(first.cards.get('k1')!.client_visible, true);
+  assert.equal(first.cards.get('k1')!.board_position, 3);
+
+  const loaded = rowsToBoard(first);
+  assert.deepEqual(loaded.clientBoards!.cl2.order, ['status', 'col1', 'col2']);
+  assert.equal(loaded.cards.k1.fields!.col2, 250);
+  assert.ok(isEmptyChange(diffRows(first, boardToRows(loaded, first))));
+
+  loaded.clientBoards!.cl2.columns = loaded.clientBoards!.cl2.columns.filter((c) => c.id !== 'col2');
+  const changes = diffRows(first, boardToRows(loaded, first));
+  assert.deepEqual(changes.deletes, [
+    { table: 'card_field_values', keys: ['k1:col2'] },
+    { table: 'client_columns', keys: ['col2'] },
+  ]);
+});

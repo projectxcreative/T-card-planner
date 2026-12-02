@@ -111,3 +111,26 @@ export async function renameSelf(userId: string, name: string): Promise<string |
   const { error } = await supabase.from('profiles').update({ display_name: name }).eq('id', userId);
   return error ? error.message : null;
 }
+
+export interface ClientAccess {
+  user_id: string;
+  email: string;
+  display_name: string;
+  added_at: string;
+}
+
+/** The logins that can open a client's board. Staff only. */
+export async function listClientAccess(clientId: string): Promise<ClientAccess[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase.rpc('client_access', { cid: clientId });
+  if (error) throw error;
+  return (data ?? []) as ClientAccess[];
+}
+
+/** Stops a login opening a client's board. Their login stays, but it opens
+ *  nothing of this client's any more. */
+export async function removeClientAccess(clientId: string, userId: string): Promise<string | null> {
+  if (!supabase) return null;
+  const { error } = await supabase.from('client_members').delete().eq('client_id', clientId).eq('user_id', userId);
+  return error ? error.message : null;
+}

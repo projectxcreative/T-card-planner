@@ -28,6 +28,9 @@ const TEAM_BOARD: WorkspaceInfo[] = [
 /** Primary key columns, for deletes. */
 const KEY_COLUMNS: Record<Table, string[]> = {
   clients: ['id'],
+  client_boards: ['client_id'],
+  client_columns: ['id'],
+  card_field_values: ['card_id', 'column_id'],
   categories: ['id'],
   update_categories: ['id'],
   projects: ['id'],

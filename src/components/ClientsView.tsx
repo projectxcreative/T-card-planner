@@ -11,6 +11,34 @@ import {
   projectTotal,
 } from '../types';
 import { formatEstimate } from '../cardText';
+import StaffClientTable from './clientTable/StaffClientTable';
+
+const LIST_KEY = 'tcard-planner.clients.listCollapsed';
+const TAB_KEY = 'tcard-planner.clients.tab';
+
+const readPref = (key: string, fallback: string) => {
+  try {
+    return localStorage.getItem(key) ?? fallback;
+  } catch {
+    return fallback;
+  }
+};
+const writePref = (key: string, value: string) => {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // private mode: the choice just isn't remembered
+  }
+};
+
+const PeopleIcon = () => (
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+    <circle cx="9" cy="8" r="3.2" />
+    <path d="M3 19c.6-3.2 3-5 6-5s5.4 1.8 6 5" />
+    <circle cx="17" cy="9" r="2.4" />
+    <path d="M16.5 14c2.3.2 3.9 1.8 4.5 4.5" />
+  </svg>
+);
 
 export interface ClientTotals {
   value: number;
@@ -43,6 +71,20 @@ interface Props {
 export default function ClientsView(props: Props) {
   const { clients, totals, projectsOf, cardsOf, selected, onSelect, onCreate, onPatch, onDelete, onOpenCard, onOpenProject, onMoveCard, locked } = props;
   const [draft, setDraft] = useState('');
+  const [listShut, setListShut] = useState(() => readPref(LIST_KEY, '0') === '1');
+  const [tab, setTab] = useState<'table' | 'summary'>(() => (readPref(TAB_KEY, 'table') === 'summary' ? 'summary' : 'table'));
+  const [presenting, setPresenting] = useState(false);
+  const toggleList = () => {
+    setListShut((v) => {
+      writePref(LIST_KEY, v ? '0' : '1');
+      return !v;
+    });
+  };
+  const pickTab = (next: 'table' | 'summary') => {
+    setTab(next);
+    writePref(TAB_KEY, next);
+    if (next === 'summary') setPresenting(false);
+  };
 
   const active = selected ? clients.find((client) => client.id === selected) ?? null : null;
   const projects = useMemo(() => (active ? projectsOf(active.id) : []), [active, projectsOf]);
@@ -58,13 +100,23 @@ export default function ClientsView(props: Props) {
   };
 
   return (
-    <div className="split">
+    <div className={`split${tab === 'table' && active ? ' is-table' : ''}${listShut || presenting ? ' is-list-shut' : ''}`}>
+      {presenting ? null : listShut ? (
+        <aside className="split-list is-rail">
+          <button type="button" className="ghost icon" onClick={toggleList} title="Show clients" aria-label="Show the client list">
+            <PeopleIcon />
+          </button>
+        </aside>
+      ) : (
       <aside className="split-list">
         <header className="split-list-head">
           <h2 className="split-heading">Clients</h2>
           <span className="split-total" title="Value of every open project across all clients">
             {formatMoney(book)}
           </span>
+          <button type="button" className="ghost icon split-collapse" onClick={toggleList} title="Collapse" aria-label="Collapse the client list">
+            «
+          </button>
         </header>
 
         <div className="split-new">
@@ -107,6 +159,7 @@ export default function ClientsView(props: Props) {
           })}
         </ul>
       </aside>
+      )}
 
       <section className="split-detail">
         {!active || !sums ? (
@@ -140,6 +193,15 @@ export default function ClientsView(props: Props) {
                 }}
               />
               <div className="drawer-head-actions">
+                <div className="ct-tabs" role="tablist" aria-label="View">
+                  <button type="button" role="tab" aria-selected={tab === 'summary'} className={tab === 'summary' ? 'is-on' : ''} onClick={() => pickTab('summary')}>
+                    Summary
+                  </button>
+                  <button type="button" role="tab" aria-selected={tab === 'table'} className={tab === 'table' ? 'is-on' : ''} onClick={() => pickTab('table')}>
+                    Table
+                  </button>
+                </div>
+                {!presenting && (
                 <button
                   type="button"
                   className="ghost danger"
@@ -154,9 +216,22 @@ export default function ClientsView(props: Props) {
                 >
                   Delete
                 </button>
+                )}
               </div>
             </header>
 
+            {tab === 'table' ? (
+              <div className="split-detail-body">
+                <StaffClientTable
+                  client={active}
+                  cards={cards}
+                  presenting={presenting}
+                  onPresent={setPresenting}
+                  onOpenCard={onOpenCard}
+                  locked={locked}
+                />
+              </div>
+            ) : (
             <div className="split-detail-body">
               <ul className="totals">
                 <li>
@@ -243,6 +318,7 @@ export default function ClientsView(props: Props) {
                 </ul>
               </div>
             </div>
+            )}
           </>
         )}
       </section>
