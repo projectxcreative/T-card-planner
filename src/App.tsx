@@ -21,6 +21,7 @@ import {
 import {
   BACKLOG,
   STATUS_LABELS,
+  VIEW_LABELS,
   categoryLabel,
   type Card,
   type LaneId,
@@ -63,6 +64,7 @@ import { useSettings, useSettingsActions } from './store/settingsStore';
 import { useUIActions, useUIStore } from './store/uiStore';
 import { useBoardDnd } from './hooks/useBoardDnd';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
+import { useUrlSync } from './hooks/useUrlSync';
 
 const SWEEP_DELAY_MS = 8000;
 
@@ -77,6 +79,8 @@ export default function App() {
 
   const ui = useUIStore((s) => s);
   const uiActions = useUIActions();
+
+  useUrlSync();
 
   const searchRef = useRef<HTMLInputElement>(null);
   const boardRef = useRef<HTMLElement>(null);
@@ -178,20 +182,36 @@ export default function App() {
   const openCard: Card | null = ui.openCardId ? board.cards[ui.openCardId] ?? null : null;
   const openLane = openCard ? laneOf(board, openCard.id) ?? BACKLOG : BACKLOG;
 
+  // Under Supabase the board on screen is the local copy until the first load
+  // lands; a link to a card or client that copy doesn't have yet isn't dead.
+  const boardSettled = !usingSupabase || sync.lastSyncedAt !== null || sync.status === 'offline';
+
   // Cleanup if opened entity was deleted
   useEffect(() => {
+    if (!boardSettled) return;
     if (ui.openCardId && !board.cards[ui.openCardId]) uiActions.setOpenCardId(null);
-  }, [ui.openCardId, board.cards, uiActions]);
+  }, [boardSettled, ui.openCardId, board.cards, uiActions]);
 
   useEffect(() => {
     uiActions.setClientFilter((current) => {
       const kept = current.filter((id) => board.clients[id]);
       return kept.length === current.length ? current : kept;
     });
-    if (ui.openClientId && !board.clients[ui.openClientId]) {
+    if (boardSettled && ui.openClientId && !board.clients[ui.openClientId]) {
       uiActions.setOpenClientId(null);
     }
-  }, [board.clients, ui.openClientId, uiActions]);
+  }, [boardSettled, board.clients, ui.openClientId, uiActions]);
+
+  // A name for the tab, and so for a bookmark of it.
+  const openClientName = ui.openClientId ? board.clients[ui.openClientId]?.name : undefined;
+  const openProjectTitle = ui.openProjectId ? board.projects[ui.openProjectId]?.title : undefined;
+  useEffect(() => {
+    let page: string = VIEW_LABELS[ui.view];
+    if (ui.showSettings) page = 'Settings';
+    else if (ui.view === 'clients' && openClientName) page = `${openClientName} · Clients`;
+    else if (ui.view === 'projects' && openProjectTitle) page = `${openProjectTitle} · Projects`;
+    document.title = `${page} · T-Card Planner`;
+  }, [ui.view, ui.showSettings, openClientName, openProjectTitle]);
 
   const lookups = useMemo(
     () => ({
