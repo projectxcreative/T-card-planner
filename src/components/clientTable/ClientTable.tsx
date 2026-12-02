@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import {
   allColumns,
@@ -41,6 +41,10 @@ interface Props {
   onOpen?: (id: string) => void;
   /** Extra buttons for the toolbar's right-hand end. */
   actions?: ReactNode;
+  /** Column widths in pixels, by column id ('title' for the item column). */
+  widths?: Record<string, number>;
+  /** Set when the viewer can drag a heading's edge to resize it. */
+  onWidth?: (id: string, width: number) => void;
 }
 
 /* ---------- a small floating panel ---------- */
@@ -261,6 +265,8 @@ function Cell(props: {
 /* ---------- the table ---------- */
 
 const TITLE_WIDTH = 320;
+const MIN_WIDTH = 60;
+const MAX_WIDTH = 900;
 const COLUMN_WIDTHS: Record<ColumnDef['type'], number> = {
   label: 150,
   date: 150,
@@ -274,7 +280,47 @@ const COLUMN_WIDTHS: Record<ColumnDef['type'], number> = {
 const statusOf = (s: string): Status => ((STATUSES as readonly string[]).includes(s) ? (s as Status) : 'todo');
 
 export default function ClientTable(props: Props) {
-  const { rows, board, portal = false, presenting = false, readOnly = false, people = [], onBoard, onRow, onAdd, onOpen, actions } = props;
+  const { rows, board, portal = false, presenting = false, readOnly = false, people = [], onBoard, onRow, onAdd, onOpen, actions, widths = {}, onWidth } = props;
+  /** A width being dragged, shown live before it is saved. */
+  const [sizing, setSizing] = useState<{ id: string; width: number } | null>(null);
+  const widthOf = (id: string, fallback: number) =>
+    sizing?.id === id ? sizing.width : widths[id] ?? fallback;
+  const startResize = (id: string, from: number) => (e: ReactPointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const x0 = e.clientX;
+    let width = from;
+    const move = (ev: PointerEvent) => {
+      width = Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, from + ev.clientX - x0)));
+      setSizing({ id, width });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      setSizing(null);
+      if (width !== from) onWidth?.(id, width);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  const handle = (id: string, current: number) =>
+    onWidth ? (
+      <span
+        className={`ct-resize${sizing?.id === id ? ' is-on' : ''}`}
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Drag to resize the column"
+        title="Drag to resize; double-click to reset"
+        draggable={false}
+        onPointerDown={startResize(id, current)}
+        onMouseDown={(e) => e.stopPropagation()}
+        onDragStart={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+        onDoubleClick={() => onWidth(id, 0)}
+      />
+    ) : null;
   const editable = !readOnly && !portal && !!onRow;
   const [shut, setShut] = useState<Set<string>>(new Set());
   const [pop, setPop] = useState<
@@ -298,7 +344,10 @@ export default function ClientTable(props: Props) {
   // Every group's table gets the same fixed widths, so the columns line up
   // from one group to the next.
   const tableWidth =
-    26 + TITLE_WIDTH + cols.reduce((sum, c) => sum + COLUMN_WIDTHS[c.type], 0) + (editable && !presenting ? 44 : 0);
+    26 +
+    widthOf('title', TITLE_WIDTH) +
+    cols.reduce((sum, c) => sum + widthOf(c.id, COLUMN_WIDTHS[c.type]), 0) +
+    (editable && !presenting ? 44 : 0);
 
   const setBoard = (patch: Partial<ClientBoard>) => onBoard?.({ ...board, ...patch });
 
@@ -409,16 +458,19 @@ export default function ClientTable(props: Props) {
                 <table className="ct-table" style={{ width: tableWidth }}>
                   <colgroup>
                     <col style={{ width: 26 }} />
-                    <col style={{ width: TITLE_WIDTH }} />
+                    <col style={{ width: widthOf('title', TITLE_WIDTH) }} />
                     {cols.map((c) => (
-                      <col key={c.id} style={{ width: COLUMN_WIDTHS[c.type] }} />
+                      <col key={c.id} style={{ width: widthOf(c.id, COLUMN_WIDTHS[c.type]) }} />
                     ))}
                     {editable && !presenting && <col style={{ width: 44 }} />}
                   </colgroup>
                   <thead>
                     <tr>
                       <th className="ct-grip-col" aria-hidden />
-                      <th className="ct-title-col">Item</th>
+                      <th className="ct-title-col">
+                        Item
+                        {handle('title', widthOf('title', TITLE_WIDTH))}
+                      </th>
                       {cols.map((c) => (
                         <th
                           key={c.id}
@@ -455,6 +507,7 @@ export default function ClientTable(props: Props) {
                           ) : (
                             c.name
                           )}
+                          {handle(c.id, widthOf(c.id, COLUMN_WIDTHS[c.type]))}
                         </th>
                       ))}
                       {editable && !presenting && (
