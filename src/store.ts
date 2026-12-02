@@ -1155,6 +1155,8 @@ function normaliseClientBoards(input: unknown, clients: Record<string, Client>):
       order: strings(raw.order),
       hidden: strings(raw.hidden),
       columns,
+      publicMode: raw.publicMode === 'view' || raw.publicMode === 'edit' ? raw.publicMode : 'off',
+      publicToken: typeof raw.publicToken === 'string' && raw.publicToken.length >= 32 ? raw.publicToken : null,
     };
   }
   return out;

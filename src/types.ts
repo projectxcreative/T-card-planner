@@ -577,7 +577,14 @@ export interface ClientBoard {
   order: string[];
   hidden: string[];
   columns: TableColumn[];
+  /** A link that opens this table without signing in: off, look only, or
+   *  change status, dates and custom columns. */
+  publicMode?: PublicMode;
+  /** The secret in that link. Replacing it stops the old link working. */
+  publicToken?: string | null;
 }
+
+export type PublicMode = 'off' | 'view' | 'edit';
 
 export const TABLE_COLUMN_NAME_MAX = 60;
 

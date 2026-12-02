@@ -278,4 +278,79 @@ end;
 $$;
 rollback;
 
+/* ---------- public links ---------- */
+
+update public.cards set client_visible = (id in ('c-acme-shared', 'c-beta-shared'));
+insert into public.client_boards (client_id, public_token, public_mode)
+values ('acme', 'acme-public-token-0123456789abcdef0123456789', 'view')
+on conflict (client_id) do update set public_token = excluded.public_token, public_mode = excluded.public_mode;
+insert into public.client_columns (id, client_id, name, type, options, internal) values
+  ('pcol-area', 'acme', 'Area', 'label', '[{"id":"seo","label":"SEO","colour":"#0f8f8a"}]', false),
+  ('pcol-cost', 'acme', 'Cost', 'number', '[]', true),
+  ('pcol-beta', 'beta', 'Channel', 'text', '[]', false)
+on conflict (id) do nothing;
+insert into public.card_field_values (card_id, column_id, value) values
+  ('c-acme-shared', 'pcol-area', '"seo"'), ('c-acme-shared', 'pcol-cost', '99'),
+  ('c-acme-private', 'pcol-area', '"seo"')
+on conflict do nothing;
+
+begin;
+set local role anon;
+do $$
+declare j jsonb;
+begin
+  assert public.public_board('wrong-token-wrong-token-wrong-token-xx') is null, 'a wrong token shows nothing';
+  assert public.public_board('short') is null, 'a short token shows nothing';
+  j := public.public_board('acme-public-token-0123456789abcdef0123456789');
+  assert j ->> 'mode' = 'view', 'view mode reported';
+  assert j -> 'client' ->> 'name' = 'Acme', 'the right client';
+  assert jsonb_array_length(j -> 'cards') = 1, 'only the shared card';
+  assert j -> 'cards' -> 0 ->> 'id' = 'c-acme-shared', 'the shared card';
+  assert not (j -> 'cards' -> 0 ? 'estimate'), 'no estimates';
+  assert not exists (select 1 from jsonb_array_elements(j -> 'columns') c where c ->> 'id' in ('pcol-cost', 'pcol-beta')),
+    'no internal or other-client columns';
+  assert not exists (select 1 from jsonb_array_elements(j -> 'values') v where v ->> 'column_id' = 'pcol-cost'),
+    'no internal values';
+  assert not exists (select 1 from jsonb_array_elements(j -> 'values') v where v ->> 'card_id' = 'c-acme-private'),
+    'no values from unshared cards';
+end;
+$$;
+select pg_temp.expect_denied($$select public.public_board_update('acme-public-token-0123456789abcdef0123456789', 'c-acme-shared', '{"status":"done"}')$$);
+select pg_temp.expect_denied($$select * from public.cards$$);
+select pg_temp.expect_denied($$select * from public.client_boards$$);
+rollback;
+
+update public.client_boards set public_mode = 'edit' where client_id = 'acme';
+begin;
+set local role anon;
+select public.public_board_update('acme-public-token-0123456789abcdef0123456789', 'c-acme-shared',
+  '{"status":"done","due_date":"2026-12-24","fields":{"pcol-area":null}}');
+select pg_temp.expect_denied($$select public.public_board_update('acme-public-token-0123456789abcdef0123456789', 'c-acme-shared', '{"title":"hacked"}')$$);
+select pg_temp.expect_denied($$select public.public_board_update('acme-public-token-0123456789abcdef0123456789', 'c-acme-shared', '{"fields":{"pcol-cost":1}}')$$);
+select pg_temp.expect_denied($$select public.public_board_update('acme-public-token-0123456789abcdef0123456789', 'c-acme-shared', '{"fields":{"pcol-beta":"x"}}')$$);
+select pg_temp.expect_denied($$select public.public_board_update('acme-public-token-0123456789abcdef0123456789', 'c-acme-private', '{"status":"done"}')$$);
+select pg_temp.expect_denied($$select public.public_board_update('acme-public-token-0123456789abcdef0123456789', 'c-beta-shared', '{"status":"done"}')$$);
+select pg_temp.expect_denied($$select public.public_board_update('nope', 'c-acme-shared', '{"status":"done"}')$$);
+reset role;
+do $$
+begin
+  assert (select status from public.cards where id = 'c-acme-shared') = 'done', 'status changed through the link';
+  assert (select completed_at from public.cards where id = 'c-acme-shared') is not null, 'done is stamped';
+  assert (select due_date from public.cards where id = 'c-acme-shared') = date '2026-12-24', 'due date changed';
+  assert not exists (select 1 from public.card_field_values where card_id = 'c-acme-shared' and column_id = 'pcol-area'), 'value cleared';
+  assert (select title from public.cards where id = 'c-acme-shared') = 'Acme shared', 'title untouched';
+end;
+$$;
+rollback;
+
+update public.client_boards set public_mode = 'off' where client_id = 'acme';
+begin;
+set local role anon;
+do $$
+begin
+  assert public.public_board('acme-public-token-0123456789abcdef0123456789') is null, 'a link turned off shows nothing';
+end;
+$$;
+rollback;
+
 \echo 'All access tests passed.'

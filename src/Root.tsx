@@ -2,6 +2,7 @@ import App from './App';
 import SignIn from './components/SignIn';
 import { useSupabaseAuth } from './backend/useSupabaseAuth';
 import PortalApp from './components/clientTable/PortalApp';
+import PublicBoard, { shareToken } from './components/clientTable/PublicBoard';
 import OAuthConsent, { CONSENT_PATH, pendingConsentUrl } from './components/OAuthConsent';
 
 /**
@@ -12,6 +13,9 @@ import OAuthConsent, { CONSENT_PATH, pendingConsentUrl } from './components/OAut
 export default function Root() {
   const auth = useSupabaseAuth();
   if (auth.status === 'disabled') return <App />;
+  // A public link to one client's board: no sign-in, whoever opens it.
+  const token = shareToken();
+  if (token) return <PublicBoard token={token} />;
   if (window.location.pathname === CONSENT_PATH) return <OAuthConsent auth={auth} />;
   if (auth.status === 'loading') return null;
   if (auth.status === 'signed-out') return <SignIn />;

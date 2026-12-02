@@ -109,6 +109,8 @@ export function rowsToBoard(rows: Rows): BoardState {
     b.groupBy = String(r.group_by ?? 'status');
     b.order = strings(r.column_order);
     b.hidden = strings(r.hidden);
+    b.publicMode = r.public_mode === 'view' || r.public_mode === 'edit' ? r.public_mode : 'off';
+    b.publicToken = typeof r.public_token === 'string' ? r.public_token : null;
   }
   for (const r of all('client_columns').sort(byOrder)) {
     boardOf(String(r.client_id)).columns.push({
@@ -288,7 +290,14 @@ export function boardToRows(board: BoardState, previous: Rows = emptyRows()): Ro
   const columnClient = new Map<string, string>();
   for (const [clientId, b] of Object.entries(board.clientBoards ?? {})) {
     if (!clientExists(clientId)) continue;
-    put('client_boards', { client_id: clientId, group_by: b.groupBy, column_order: b.order, hidden: b.hidden });
+    put('client_boards', {
+      client_id: clientId,
+      group_by: b.groupBy,
+      column_order: b.order,
+      hidden: b.hidden,
+      public_mode: b.publicMode ?? 'off',
+      public_token: b.publicToken ?? null,
+    });
     b.columns.forEach((col, i) => {
       columnClient.set(col.id, clientId);
       put('client_columns', {
