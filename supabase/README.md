@@ -111,8 +111,10 @@ Do these in one sitting. The old board keeps running until step 6.
    in `.env.supabase`). Cloudflare keeps hosting the app's files; the Worker's
    own API and KV simply stop being used.
 6. **Merge** the PR. The next deploy is the Supabase version.
-7. **Calendar:** in Settings, turn the feed on again and resubscribe Outlook
-   to the new link. The old link stops updating.
-8. Remove Cloudflare Access from the domain, if it is still there.
+7. Remove Cloudflare Access from the domain, if it is still there.
 
 Keep the KV namespace for a few weeks as a fallback before deleting it.
+
+Calendar is left out of the switch-over on purpose: the Microsoft 365 link and
+the `.ics` feed will be redesigned later. The `calendar-feed` function is
+deployed but nothing depends on it.
