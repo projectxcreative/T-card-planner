@@ -65,7 +65,6 @@ export function indexRows(fetched: Partial<Record<Table, Row[]>>): Rows {
   return rows;
 }
 
-const safeName = (name: string) => name.replace(/[/\\]/g, '_').slice(0, 120) || 'file';
 
 /* ---------- rows -> board ---------- */
 
@@ -258,7 +257,7 @@ export function boardToRows(board: BoardState, previous: Rows = emptyRows()): Ro
     put('update_categories', { id, label: c.label, colour: c.colour, sort_order: i });
   });
 
-  const attachment = (a: Attachment, parent: { card_id: string | null; project_id: string | null }, owner: string | null) => {
+  const attachment = (a: Attachment, parent: { card_id: string | null; project_id: string | null }) => {
     const prev = previous.attachments.get(a.id);
     put('attachments', {
       id: a.id,
@@ -266,7 +265,7 @@ export function boardToRows(board: BoardState, previous: Rows = emptyRows()): Ro
       name: a.name,
       mime_type: a.type,
       size: a.size,
-      storage_path: (prev?.storage_path as string) ?? `${owner ?? 'internal'}/${a.id}/${safeName(a.name)}`,
+      storage_path: (prev?.storage_path as string) ?? `files/${a.id}`,
       client_visible: (prev?.client_visible as boolean) ?? false,
       ...(a.createdAt ? { created_at: a.createdAt } : {}),
     });
@@ -300,7 +299,7 @@ export function boardToRows(board: BoardState, previous: Rows = emptyRows()): Ro
     (p.expenses ?? []).forEach((e, i) =>
       put('expenses', { id: e.id, project_id: p.id, label: e.label, amount: e.amount, chargeable: e.chargeable, sort_order: i }),
     );
-    for (const a of p.attachments ?? []) attachment(a, { card_id: null, project_id: p.id }, clientId);
+    for (const a of p.attachments ?? []) attachment(a, { card_id: null, project_id: p.id });
   }
 
   const placement = new Map<string, { lane: string; position: number }>();
@@ -350,7 +349,7 @@ export function boardToRows(board: BoardState, previous: Rows = emptyRows()): Ro
         ...(u.createdAt ? { created_at: u.createdAt } : {}),
       });
     }
-    for (const a of c.attachments ?? []) attachment(a, { card_id: c.id, project_id: null }, owner);
+    for (const a of c.attachments ?? []) attachment(a, { card_id: c.id, project_id: null });
   }
 
   for (const eventId of board.orphanedEvents) put('orphaned_events', { event_id: eventId });

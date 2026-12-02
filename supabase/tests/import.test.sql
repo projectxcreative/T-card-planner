@@ -14,7 +14,7 @@ begin
   assert (select count(*) from public.cards where client_visible and id in ('k1', 'k2', 'k3')) = 0, 'nothing shared on import';
   assert (select title from public.cards where id = 'k1') = 'Rob''s "launch" post', 'title intact';
   assert (select minutes from public.card_updates where id = 'u1') = 45, 'time entry kept';
-  assert (select storage_path from public.attachments where id = 'att_0001') = 'cl2/att_0001/brief_v2.pdf', 'storage path';
+  assert (select storage_path from public.attachments where id = 'att_0001') = 'files/att_0001', 'storage path';
   assert (select count(*) from public.project_milestones where project_id = 'pr1') = 1, 'milestone without id gets one';
   assert (select count(*) from public.expenses where id = 'e1') = 1, 'expense kept';
   assert (select count(*) from public.orphaned_events where event_id = 'evt-1') = 1, 'orphaned event kept';

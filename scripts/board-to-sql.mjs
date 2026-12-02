@@ -54,7 +54,6 @@ const BUCKETS = new Set(['todo', 'due', 'sent', 'paid']);
 const num = (n, fallback = 0) => (typeof n === 'number' && Number.isFinite(n) ? n : fallback);
 const str = (s, fallback = '') => (typeof s === 'string' ? s : fallback);
 const ts = (s) => (typeof s === 'string' && s && !Number.isNaN(Date.parse(s)) ? s : null);
-const safeName = (name) => str(name, 'file').replace(/[/\\]/g, '_').slice(0, 120) || 'file';
 
 const out = [];
 const manifest = [];
@@ -96,12 +95,13 @@ const clientExists = (id) => typeof id === 'string' && Object.hasOwn(board.clien
 
 /* ---------- projects ---------- */
 
-const storagePath = (owner, id, name) => `${owner || 'internal'}/${id}/${safeName(name)}`;
+// Matches src/attachments.ts: every file lives at files/<id> in the bucket.
+const storagePath = (_owner, id) => `files/${id}`;
 
 function attachments(list, parent, owner) {
   for (const a of Array.isArray(list) ? list : []) {
     if (!a?.id) continue;
-    const path = storagePath(owner, a.id, a.name);
+    const path = storagePath(owner, a.id);
     insert('attachments', {
       id: q(a.id), card_id: q(parent.card ?? null), project_id: q(parent.project ?? null),
       name: q(str(a.name, 'file')), mime_type: q(str(a.type, 'application/octet-stream')),

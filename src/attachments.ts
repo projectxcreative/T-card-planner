@@ -23,6 +23,7 @@
 
 import { useEffect, useState } from 'react';
 import { authHeaders } from './sync';
+import { supabase } from './backend/supabase';
 import { uid } from './store';
 import {
   ATTACHMENT_MAX_BYTES,
@@ -47,6 +48,16 @@ interface FileRecord extends Attachment {
 }
 
 export const fileEndpoint = (id: string) => `/api/files/${id}`;
+
+/**
+ * Under Supabase the bytes live in the private `attachments` Storage bucket at
+ * `files/<id>`, and access is decided by the bucket's policies (staff: all;
+ * a client: only files shared with them). The rest of this module works the
+ * same either way: local first, then the server.
+ */
+const BUCKET = 'attachments';
+export const storagePath = (id: string) => `files/${id}`;
+const bucket = () => supabase?.storage.from(BUCKET) ?? null;
 
 /* ---------- the local store ---------- */
 
@@ -220,6 +231,16 @@ const isAppShell = (response: Response) =>
 
 async function upload(record: FileRecord): Promise<boolean> {
   if (!remote) return false;
+  const store = bucket();
+  if (store) {
+    const { error } = await store.upload(storagePath(record.id), record.blob, {
+      contentType: record.type || 'application/octet-stream',
+      upsert: true,
+    });
+    if (error) return false;
+    await writeRecord({ ...record, pending: false });
+    return true;
+  }
   try {
     const response = await fetch(fileEndpoint(record.id), {
       method: 'PUT',
@@ -241,6 +262,23 @@ async function upload(record: FileRecord): Promise<boolean> {
 
 async function download(id: string): Promise<FileRecord | null> {
   if (!remote) return null;
+  const store = bucket();
+  if (store) {
+    const { data: blob, error } = await store.download(storagePath(id));
+    if (error || !blob) return null;
+    const record: FileRecord = {
+      id,
+      // The board holds the real name; this copy only needs the bytes.
+      name: 'File',
+      type: blob.type || 'application/octet-stream',
+      size: blob.size,
+      createdAt: new Date().toISOString(),
+      blob,
+      pending: false,
+    };
+    await writeRecord(record);
+    return record;
+  }
   try {
     const response = await fetch(fileEndpoint(id), { headers: authHeaders(), cache: 'no-store' });
     if (!response.ok || isAppShell(response)) return null;
@@ -385,8 +423,13 @@ export async function sweepAttachments(used: Set<string>, options: { remote: boo
 
   if (!options.remote) return;
 
-  for (const file of await listRemote()) {
-    if (used.has(file.id) || young(file.createdAt, cutoff)) continue;
+  const store = bucket();
+  const stale = (await listRemote()).filter((file) => !used.has(file.id) && !young(file.createdAt, cutoff));
+  if (store) {
+    if (stale.length) await store.remove(stale.map((file) => storagePath(file.id)));
+    return;
+  }
+  for (const file of stale) {
     try {
       await fetch(fileEndpoint(file.id), { method: 'DELETE', headers: authHeaders() });
     } catch {
@@ -396,6 +439,26 @@ export async function sweepAttachments(used: Set<string>, options: { remote: boo
 }
 
 async function listRemote(): Promise<Attachment[]> {
+  const store = bucket();
+  if (store) {
+    const out: Attachment[] = [];
+    for (let offset = 0; ; offset += 1000) {
+      const { data, error } = await store.list('files', { limit: 1000, offset });
+      if (error || !data) return [];
+      for (const item of data) {
+        if (!FILE_ID.test(item.name)) continue;
+        out.push({
+          id: item.name,
+          name: item.name,
+          type: String(item.metadata?.mimetype ?? ''),
+          size: Number(item.metadata?.size ?? 0),
+          // Unknown dates count as new, so they are never swept.
+          createdAt: item.created_at ?? '',
+        });
+      }
+      if (data.length < 1000) return out;
+    }
+  }
   try {
     const response = await fetch('/api/files', { headers: authHeaders(), cache: 'no-store' });
     if (!response.ok || isAppShell(response)) return [];

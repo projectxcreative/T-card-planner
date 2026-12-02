@@ -91,8 +91,10 @@ export default function App() {
   const locked = sync.status === 'conflict';
 
   // Remote file synchronisation
-  // Files stay on the device under Supabase until Storage uploads are wired up.
-  const filesRemote = !usingSupabase && sync.status !== 'off' && sync.status !== 'unconfigured';
+  // Under Supabase, files go to Storage once signed in.
+  const filesRemote = usingSupabase
+    ? sync.signedIn
+    : sync.status !== 'off' && sync.status !== 'unconfigured';
   useEffect(() => {
     setRemoteFiles(filesRemote);
   }, [filesRemote]);
