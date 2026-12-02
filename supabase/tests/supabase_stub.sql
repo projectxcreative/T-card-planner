@@ -32,6 +32,6 @@ grant execute on function auth.uid() to anon, authenticated;
 grant all on storage.objects to authenticated;
 
 -- Supabase's defaults: the API roles get table rights, and RLS does the rest.
-alter default privileges in schema public grant all on tables to anon, authenticated;
-alter default privileges in schema public grant all on functions to anon, authenticated;
+-- (Newer projects no longer grant tables by default; 20261202000000_api_grants.sql covers it.)
+
 create publication supabase_realtime;
