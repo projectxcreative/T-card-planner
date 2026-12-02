@@ -15,6 +15,7 @@ here changes it yet.
 | `migrations/20261125000300_realtime.sql` | Live updates between signed-in devices |
 | `migrations/20261202100000_client_tables.sql` | Client table view: per-client custom columns and values, table layout, the client's read-only `portal_*` views, and `client_access()` for the Share list |
 | `migrations/20261202200000_public_board_links.sql` | Public links to a client's table (off / view / edit): a secret token on `client_boards`, read and changed only through `public_board()` and `public_board_update()` |
+| `migrations/20261202300000_custom_statuses.sql` | Statuses edited in Settings: a `statuses` table (todo and done fixed), `cards.status` becomes text pointing at it, `portal_statuses` for clients, and public links list and check the statuses |
 | `tests/run.sh` | Spins up a throwaway local Postgres, applies the migrations, runs the tests |
 | `../scripts/board-to-sql.mjs` | Converts a board export (Settings → Backup) into SQL for the new tables |
 

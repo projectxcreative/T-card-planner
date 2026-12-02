@@ -8,8 +8,9 @@ import {
   GROUP_MONTH,
   GROUP_NONE,
   GROUP_STATUS,
-  STATUSES,
-  STATUS_LABELS,
+  DEFAULT_STATUSES,
+  DEFAULT_STATUS_ORDER,
+  TODO,
   type Card,
   type ClientBoard,
   type FieldValue,
@@ -17,7 +18,7 @@ import {
   type Status,
   type TableColumn,
   type TableColumnType,
-} from './types';
+} from './types.ts';
 
 /** One line of the table: a card, as much of it as the viewer may see. */
 export interface TableRow {
@@ -41,18 +42,18 @@ export type RowPatch = Partial<
   Pick<Card, 'title' | 'status' | 'dueDate' | 'assigneeId' | 'estimate' | 'clientVisible' | 'fields' | 'boardPosition'>
 >;
 
-export const STATUS_COLOURS: Record<Status, string> = {
-  todo: '#8b98a9',
-  doing: '#2179c8',
-  blocked: '#d84630',
-  done: '#6f9c22',
-};
-
-export const STATUS_OPTIONS: LabelOption[] = STATUSES.map((s) => ({
+/** The built-in four, for a table drawn before the board's own list is known. */
+export const STATUS_OPTIONS: LabelOption[] = DEFAULT_STATUS_ORDER.map((s) => ({
   id: s,
-  label: STATUS_LABELS[s],
-  colour: STATUS_COLOURS[s],
+  label: DEFAULT_STATUSES[s].label,
+  colour: DEFAULT_STATUSES[s].colour,
 }));
+
+/** A client's board as the table draws it: its saved layout, plus the status
+ *  list (edited in Settings) that the Status column offers. */
+export type TableBoard = ClientBoard & { statuses?: LabelOption[] };
+
+const statusesOf = (board: TableBoard) => (board.statuses?.length ? board.statuses : STATUS_OPTIONS);
 
 /** Colours offered to new label options, in order. */
 export const LABEL_PALETTE = ['#2179c8', '#0f8f8a', '#7b4a9e', '#b81f6a', '#c68512', '#6f9c22', '#d84630', '#64748b'];
@@ -78,7 +79,8 @@ const BUILTINS: Record<(typeof BUILTIN_COLUMNS)[number], Omit<ColumnDef, 'id'>> 
     internal: false,
     builtin: true,
     get: (r) => r.status,
-    set: (_r, v) => ({ status: (STATUSES as readonly string[]).includes(String(v)) ? (v as Status) : 'todo' }),
+    // Replaced per board in allColumns, with the board's own status list.
+    set: (_r, v) => ({ status: typeof v === 'string' && v ? (v as Status) : TODO }),
   },
   due: {
     name: 'Due date',
@@ -159,11 +161,19 @@ export function emptyBoard(): ClientBoard {
  * first, then anything it doesn't mention yet (built-ins, then new custom
  * columns). `portal` limits the built-ins to the ones a client can see.
  */
-export function allColumns(board: ClientBoard, portal = false): ColumnDef[] {
+export function allColumns(board: TableBoard, portal = false): ColumnDef[] {
   const defs = new Map<string, ColumnDef>();
+  const statuses = statusesOf(board);
   for (const id of BUILTIN_COLUMNS) {
     if (portal && !PORTAL_BUILTINS.includes(id)) continue;
-    defs.set(id, { id, ...BUILTINS[id] });
+    if (id === 'status') {
+      defs.set(id, {
+        id,
+        ...BUILTINS.status,
+        options: statuses,
+        set: (_r, v) => ({ status: statuses.some((o) => o.id === v) ? (v as Status) : TODO }),
+      });
+    } else defs.set(id, { id, ...BUILTINS[id] });
   }
   for (const col of board.columns) if (!(portal && col.internal)) defs.set(col.id, customDef(col));
 
@@ -185,21 +195,21 @@ export function allColumns(board: ClientBoard, portal = false): ColumnDef[] {
 
 /** What the viewer sees: hidden columns dropped, and internal ones too while
  *  presenting. */
-export function shownColumns(board: ClientBoard, opts: { presenting?: boolean; portal?: boolean } = {}): ColumnDef[] {
+export function shownColumns(board: TableBoard, opts: { presenting?: boolean; portal?: boolean } = {}): ColumnDef[] {
   return allColumns(board, opts.portal).filter(
     (c) => !board.hidden.includes(c.id) && !(opts.presenting && c.internal),
   );
 }
 
 /** The ways a table can be grouped: [id, label]. */
-export function groupChoices(board: ClientBoard, portal = false): [string, string][] {
+export function groupChoices(board: TableBoard, portal = false): [string, string][] {
   const labels = allColumns(board, portal)
     .filter((c) => !c.builtin && c.type === 'label')
     .map((c): [string, string] => [c.id, c.name]);
   return [...labels, [GROUP_MONTH, 'Month'], [GROUP_STATUS, 'Status'], [GROUP_NONE, 'None']];
 }
 
-export function effectiveGroupBy(board: ClientBoard, portal = false): string {
+export function effectiveGroupBy(board: TableBoard, portal = false): string {
   return groupChoices(board, portal).some(([id]) => id === board.groupBy) ? board.groupBy : GROUP_STATUS;
 }
 
@@ -220,7 +230,7 @@ export function sortRows(rows: TableRow[]): TableRow[] {
 
 const MONTH_COLOURS = ['#0f8f8a', '#7b4a9e', '#b81f6a', '#2179c8', '#c68512', '#6f9c22', '#d84630'];
 
-export function groupRows(rows: TableRow[], board: ClientBoard, portal = false): Group[] {
+export function groupRows(rows: TableRow[], board: TableBoard, portal = false): Group[] {
   const sorted = sortRows(rows);
   const by = effectiveGroupBy(board, portal);
   if (by === GROUP_NONE) return [{ key: '*', name: 'All items', colour: '#64748b', rows: sorted }];
@@ -251,7 +261,7 @@ export function groupRows(rows: TableRow[], board: ClientBoard, portal = false):
 }
 
 /** The change that moves a row into a group. */
-export function groupPatch(row: TableRow, board: ClientBoard, key: string): RowPatch {
+export function groupPatch(row: TableRow, board: TableBoard, key: string): RowPatch {
   const by = effectiveGroupBy(board);
   if (by === GROUP_NONE) return {};
   if (by === GROUP_MONTH) {
@@ -290,4 +300,56 @@ export function copyColumns(from: ClientBoard, makeId: () => string): ClientBoar
     hidden: from.hidden.map((id) => ids.get(id) ?? id),
     columns,
   };
+}
+
+/* ---------- sorting by a column ---------- */
+
+/** A column the viewer has clicked to sort by: 1 is A to Z (earliest, lowest
+ *  first), -1 the reverse. 'title' sorts by the item's name. */
+export interface TableSort {
+  id: string;
+  dir: 1 | -1;
+}
+
+/** Click a heading: A to Z, then Z to A, then back to the saved order. */
+export function nextSort(current: TableSort | null, id: string): TableSort | null {
+  if (!current || current.id !== id) return { id, dir: 1 };
+  return current.dir === 1 ? { id, dir: -1 } : null;
+}
+
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+/** Rows in the order a sort puts them. Empty cells always go last, whichever
+ *  way round, and ties keep the saved order. Labels sort in the order their
+ *  options are listed (so statuses run To do, In progress… not A to Z). */
+export function sortBy(rows: TableRow[], sort: TableSort | null, cols: ColumnDef[], names: Record<string, string> = {}): TableRow[] {
+  const saved = sortRows(rows);
+  if (!sort) return saved;
+  const col = cols.find((c) => c.id === sort.id);
+  if (sort.id !== 'title' && !col) return saved;
+  const rank = new Map(col?.options.map((o, i) => [o.id, i]) ?? []);
+  const keyOf = (r: TableRow): string | number | null => {
+    if (sort.id === 'title') return r.title.trim() || null;
+    const v = col!.get(r);
+    if (v === null || v === undefined || v === '') return null;
+    switch (col!.type) {
+      case 'label':
+        return rank.get(String(v)) ?? rank.size;
+      case 'number':
+        return Number(v);
+      case 'check':
+        return v === true ? 0 : null;
+      case 'person':
+        return names[String(v)] ?? String(v);
+      default:
+        return String(v);
+    }
+  };
+  const keyed = saved.map((r, i) => ({ r, i, k: keyOf(r) }));
+  keyed.sort((a, b) => {
+    if (a.k === null || b.k === null) return a.k === b.k ? a.i - b.i : a.k === null ? 1 : -1;
+    const c = typeof a.k === 'number' && typeof b.k === 'number' ? a.k - b.k : collator.compare(String(a.k), String(b.k));
+    return c ? c * sort.dir : a.i - b.i;
+  });
+  return keyed.map((x) => x.r);
 }

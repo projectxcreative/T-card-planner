@@ -43,6 +43,8 @@ Deno.serve(async (req) => {
   const [cards, projects, clients, categories, tags, updates] = await Promise.all(
     ['cards', 'projects', 'clients', 'categories', 'card_tags', 'card_updates'].map((t) => all(db, t)),
   );
+  // Older databases have no status list; the feed then uses the built-in names.
+  const statuses = await all(db, 'statuses').catch(() => [] as Row[]);
   const tagsByCard = by(tags, 'card_id');
   const updatesByCard = by(updates, 'card_id');
 
@@ -76,6 +78,7 @@ Deno.serve(async (req) => {
       projects.map((p) => [String(p.id), { title: p.title, clientId: p.client_id }]),
     ),
     clients: Object.fromEntries(clients.map((c) => [String(c.id), { name: c.name, colour: c.colour }])),
+    statuses: Object.fromEntries(statuses.map((s) => [String(s.id), { label: s.label }])),
   };
 
   const origin = req.headers.get('x-forwarded-host') ? `https://${req.headers.get('x-forwarded-host')}` : new URL(req.url).origin;

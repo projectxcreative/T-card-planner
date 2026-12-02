@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BACKLOG, STATUS_LABELS, type Card, type LaneId, type Project } from '../../types';
+import { StatusPill } from '../../statuses';
+import { BACKLOG, type Card, type LaneId, type Project } from '../../types';
 import { formatEstimate } from '../../cardText';
 import { formatDayNumber } from '../../dates';
 
@@ -171,7 +172,7 @@ export default function ProjectCardsSection({
           <li key={card.id} className={`split-card c-${card.colour} s-${card.status}`}>
             <button type="button" className="split-card-open" onClick={() => onOpenCard(card.id)}>
               <span className="split-card-title">{card.title || 'Untitled card'}</span>
-              <span className={`pill p-${card.status}`}>{STATUS_LABELS[card.status]}</span>
+              <StatusPill status={card.status} />
               {card.estimate > 0 && <span className="split-card-est">{formatEstimate(card.estimate)}</span>}
             </button>
             <input

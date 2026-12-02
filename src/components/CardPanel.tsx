@@ -1,9 +1,8 @@
+import { useStatuses } from '../statuses';
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Attachment, Card, CardSurface, CardUpdate, CategoryId, LaneId, Status } from '../types';
+import type { Attachment, Card, CardSurface, CardUpdate, CategoryId, LaneId } from '../types';
 import {
   BACKLOG,
-  STATUSES,
-  STATUS_LABELS,
   UPDATE_NOTE_MAX,
   categoryLabel,
   isClosedStage,
@@ -367,6 +366,7 @@ function UpdatesSection({
 }
 
 function CardBody(props: CardPanelProps) {
+  const { options: statusOptions } = useStatuses();
   const { card, lane, calendarReady, locked, onPatch, onMove, onAddUpdate, onPatchUpdate, onDeleteUpdate } = props;
   const categories = useCategories();
   const { projects, clients, clientOrder, categoryOrder, updateCategoryOrder, users } = useLookups();
@@ -443,8 +443,8 @@ function CardBody(props: CardPanelProps) {
 
       <div className="field">
         <span className="field-label">Status</span>
-        <div className="segmented">
-          {STATUSES.map((status: Status) => (
+        <div className="segmented is-wrap">
+          {statusOptions.map(({ id: status, label }) => (
             <button
               key={status}
               type="button"
@@ -452,7 +452,7 @@ function CardBody(props: CardPanelProps) {
               className={card.status === status ? `seg is-on p-${status}` : 'seg'}
               onClick={() => onPatch(card.id, { status })}
             >
-              {STATUS_LABELS[status]}
+              {label}
             </button>
           ))}
         </div>

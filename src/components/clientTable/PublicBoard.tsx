@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '../../backend/supabase';
 import { emptyBoard, type RowPatch, type TableRow } from '../../clientTable';
-import type { ClientBoard, FieldValue, Status, TableColumn } from '../../types';
+import type { ClientBoard, FieldValue, LabelOption, Status, TableColumn } from '../../types';
 import ClientTable from './ClientTable';
 
 /** Where a public link points: /share/<token>. */
@@ -23,6 +23,7 @@ interface Loaded {
   mode: 'view' | 'edit';
   client: { id: string; name: string; colour: string };
   board: ClientBoard;
+  statuses: LabelOption[];
   rows: TableRow[];
 }
 
@@ -37,6 +38,7 @@ async function load(token: string): Promise<Loaded | null> {
     mode: 'view' | 'edit';
     client: Loaded['client'];
     board: { group_by: string; column_order: string[]; hidden: string[] };
+    statuses?: LabelOption[];
     columns: { id: string; name: string; type: TableColumn['type']; options: TableColumn['options'] }[];
     cards: { id: string; title: string; status: Status; due_date: string | null; project_title: string | null; board_position: number; updated_at: string }[];
     values: { card_id: string; column_id: string; value: FieldValue }[];
@@ -57,6 +59,7 @@ async function load(token: string): Promise<Loaded | null> {
       hidden: Array.isArray(d.board.hidden) ? d.board.hidden : [],
       columns: d.columns.map((c) => ({ ...c, options: Array.isArray(c.options) ? c.options : [], internal: false })),
     },
+    statuses: Array.isArray(d.statuses) ? d.statuses : [],
     rows: d.cards.map((c) => ({
       id: c.id,
       title: c.title,
@@ -166,7 +169,8 @@ export default function PublicBoard({ token }: { token: string }) {
               portal
               readOnly={data.mode !== 'edit'}
               rows={data.rows}
-              board={groupBy ? { ...data.board, groupBy } : data.board}
+              board={{ ...data.board, ...(groupBy ? { groupBy } : {}), statuses: data.statuses }}
+              sortKey={`tcard-planner.share.sort.${token.slice(0, 12)}`}
               onBoard={(b) => setGroupBy(b.groupBy)}
               onRow={data.mode === 'edit' ? (id, patch) => void change(id, patch) : undefined}
             />

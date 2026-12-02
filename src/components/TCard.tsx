@@ -1,11 +1,11 @@
+import { StatusPill, useStatuses } from '../statuses';
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import type { Card, LaneId, Status } from '../types';
 import {
-  STATUSES,
-  STATUS_LABELS,
+  DONE,
   categoryLabel,
   totalUpdateMinutes,
 } from '../types';
@@ -51,8 +51,8 @@ export const CardFace = memo(function CardFace({ card, dimmed, dragging }: FaceP
   const project = card.projectId ? projects[card.projectId] : undefined;
   const assignee = card.assigneeId ? users.find((u) => u.id === card.assigneeId) : undefined;
   const today = todayKey();
-  const isOverdue = Boolean(card.dueDate && card.status !== 'done' && card.dueDate < today);
-  const isDueToday = Boolean(card.dueDate && card.status !== 'done' && card.dueDate === today);
+  const isOverdue = Boolean(card.dueDate && card.status !== DONE && card.dueDate < today);
+  const isDueToday = Boolean(card.dueDate && card.status !== DONE && card.dueDate === today);
 
   const classes = ['tcard', `c-${card.colour}`, `s-${card.status}`];
   if (dimmed) classes.push('is-dimmed');
@@ -76,7 +76,7 @@ export const CardFace = memo(function CardFace({ card, dimmed, dragging }: FaceP
         <h3 className="tcard-title">{card.title || 'Untitled card'}</h3>
         {showDescription && excerpt && <p className="tcard-excerpt">{excerpt}</p>}
         <div className="tcard-meta">
-          <span className={`pill p-${card.status}`}>{STATUS_LABELS[card.status]}</span>
+          <StatusPill status={card.status} />
           {card.dueDate && (
             <span
               className={`pill p-due ${isOverdue ? 'is-overdue' : isDueToday ? 'is-due-today' : ''}`}
@@ -135,6 +135,7 @@ function CardMenu({
   onSetStatus: (status: Status) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const { options: statusList } = useStatuses();
   const [placed, setPlaced] = useState(pos);
   const activeTimerCardId = timerStore.useStore((s) => s.cardId);
   const isTimingThis = activeTimerCardId === card.id;
@@ -209,7 +210,7 @@ function CardMenu({
 
       <div className="cardmenu-sep" role="separator" />
       <span className="cardmenu-label">Status</span>
-      {STATUSES.map((status) => (
+      {statusList.map(({ id: status, label }) => (
         <button
           key={status}
           type="button"
@@ -222,7 +223,7 @@ function CardMenu({
           }}
         >
           <span className={`cardmenu-dot p-${status}`} aria-hidden="true" />
-          {STATUS_LABELS[status]}
+          {label}
         </button>
       ))}
     </div>,
@@ -244,6 +245,7 @@ interface SortableProps {
 }
 
 export default function SortableCard({ card, lane, dimmed, locked, onOpen, onNewFromProject, onPatch }: SortableProps) {
+  const { label: statusName } = useStatuses();
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: card.id,
     data: { type: 'card', lane },
@@ -260,7 +262,7 @@ export default function SortableCard({ card, lane, dimmed, locked, onOpen, onNew
       {...listeners}
       role="button"
       tabIndex={0}
-      aria-label={`${card.title || 'Untitled card'} — ${STATUS_LABELS[card.status]}`}
+      aria-label={`${card.title || 'Untitled card'} — ${statusName(card.status)}`}
       onClick={() => onOpen(card.id)}
       onKeyDown={(event) => {
         // Space and arrows belong to dnd-kit's keyboard sensor; Enter opens.

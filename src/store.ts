@@ -25,6 +25,15 @@ import {
   projectTotal,
   defaultCategories,
   defaultUpdateCategories,
+  defaultStatuses,
+  DEFAULT_STATUSES,
+  DEFAULT_STATUS_ORDER,
+  DONE,
+  TODO,
+  FIXED_STATUSES,
+  STATUS_LABEL_MAX,
+  type StatusDef,
+  type Statuses,
   TABLE_COLUMN_NAME_MAX,
   TABLE_COLUMN_TYPES,
   type Attachment,
@@ -44,7 +53,6 @@ import {
   type Project,
   type ProjectMilestone,
   type ProjectStage,
-  type Status,
   type UpdateCategories,
   type UpdateCategory,
 } from './types.ts';
@@ -75,6 +83,8 @@ export function emptyBoard(): BoardState {
     clients: {},
     clientOrder: [],
     orphanedEvents: [],
+    statuses: defaultStatuses(),
+    statusOrder: [...DEFAULT_STATUS_ORDER],
   };
 }
 
@@ -206,6 +216,11 @@ export type Action =
   | { type: 'duplicate'; id: string }
   | { type: 'move'; id: string; lane: LaneId; index?: number }
   | { type: 'rolloverPast'; today?: LaneId; fromLane?: LaneId }
+  | { type: 'status'; id: string; patch: Partial<StatusDef> }
+  | { type: 'addStatus'; id: string; status: StatusDef }
+  | { type: 'moveStatus'; id: string; index: number }
+  | { type: 'deleteStatus'; id: string; moveTo: string }
+  | { type: 'resetStatuses' }
   | { type: 'category'; id: CategoryId; patch: Partial<Category> }
   | { type: 'addCategory'; id: string; category: Category }
   | { type: 'deleteCategory'; id: string }
@@ -585,6 +600,61 @@ export function reducer(state: BoardState, action: Action): BoardState {
         lanes = place(lanes, card.id, targetDay, index);
       }
       return sameArrangement(state, { ...state, lanes }) ? state : { ...state, lanes };
+    }
+
+    case 'status': {
+      const current = state.statuses[action.id];
+      if (!current) return state;
+      return { ...state, statuses: { ...state.statuses, [action.id]: { ...current, ...action.patch } } };
+    }
+
+    case 'addStatus':
+      if (state.statuses[action.id]) return state;
+      return {
+        ...state,
+        statuses: { ...state.statuses, [action.id]: action.status },
+        // New ones go before Done, where a new stage of work usually belongs.
+        statusOrder: (() => {
+          const order = [...state.statusOrder];
+          const at = order.indexOf(DONE);
+          order.splice(at < 0 ? order.length : at, 0, action.id);
+          return order;
+        })(),
+      };
+
+    case 'moveStatus': {
+      const from = state.statusOrder.indexOf(action.id);
+      if (from < 0) return state;
+      const order = state.statusOrder.filter((id) => id !== action.id);
+      const to = Math.max(0, Math.min(order.length, action.index));
+      order.splice(to, 0, action.id);
+      return order.join() === state.statusOrder.join() ? state : { ...state, statusOrder: order };
+    }
+
+    case 'deleteStatus': {
+      if (!state.statuses[action.id] || FIXED_STATUSES.includes(action.id)) return state;
+      const moveTo = action.moveTo !== action.id && state.statuses[action.moveTo] ? action.moveTo : TODO;
+      const statuses = { ...state.statuses };
+      delete statuses[action.id];
+      const now = new Date().toISOString();
+      const cards: Record<string, Card> = {};
+      for (const [id, card] of Object.entries(state.cards)) {
+        cards[id] =
+          card.status === action.id
+            ? { ...card, status: moveTo, completedAt: moveTo === DONE ? now : null, updatedAt: now }
+            : card;
+      }
+      return { ...state, statuses, statusOrder: state.statusOrder.filter((id) => id !== action.id), cards };
+    }
+
+    case 'resetStatuses': {
+      const statuses = { ...state.statuses };
+      const statusOrder = [...state.statusOrder];
+      for (const id of DEFAULT_STATUS_ORDER) {
+        statuses[id] = { ...DEFAULT_STATUSES[id] };
+        if (!statusOrder.includes(id)) statusOrder.splice(id === DONE ? statusOrder.length : Math.max(0, statusOrder.indexOf(DONE)), 0, id);
+      }
+      return { ...state, statuses, statusOrder };
     }
 
     case 'category': {
@@ -1056,6 +1126,7 @@ export function normalise(input: unknown): BoardState {
   const updateCategories = normaliseUpdateCategories(raw.updateCategories);
   const updateCategoryOrder = normaliseUpdateCategoryOrder(raw.updateCategoryOrder, updateCategories);
   const projects = normaliseProjects(raw.projects, clients, categories, categoryOrder);
+  const { statuses, statusOrder } = normaliseStatuses(raw.statuses, raw.statusOrder);
 
   const cards: Record<string, Card> = {};
   for (const [id, value] of Object.entries(raw.cards ?? {})) {
@@ -1064,7 +1135,7 @@ export function normalise(input: unknown): BoardState {
       ...value,
       description: typeof value.description === 'string' ? value.description : '',
       colour: typeof value.colour === 'string' && categories[value.colour] ? value.colour : categoryOrder[0],
-      status: (value.status ?? 'todo') as Status,
+      status: typeof value.status === 'string' && statuses[value.status] ? value.status : TODO,
       estimate: Number.isFinite(value.estimate) ? Number(value.estimate) : 0,
       start: normaliseStart(value.start),
       dueDate: typeof value.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.dueDate) ? value.dueDate : null,
@@ -1119,7 +1190,38 @@ export function normalise(input: unknown): BoardState {
       ? capOrphans((raw.orphanedEvents as unknown[]).filter((id): id is string => typeof id === 'string'))
       : [],
     clientBoards: normaliseClientBoards(raw.clientBoards, clients),
+    statuses,
+    statusOrder,
   };
+}
+
+/** The status list: anything shaped like one is kept, the built-in four fill
+ *  in their own names and colours, and 'todo' and 'done' are always there,
+ *  because a new card starts at one and finishing a card means the other. */
+export function normaliseStatuses(input: unknown, order: unknown): { statuses: Statuses; statusOrder: string[] } {
+  const raw = (input && typeof input === 'object' ? input : {}) as Record<string, Partial<StatusDef>>;
+  const statuses: Statuses = {};
+  for (const [id, value] of Object.entries(raw)) {
+    if (!id || !value || typeof value !== 'object') continue;
+    const label = typeof value.label === 'string' ? value.label.trim().slice(0, STATUS_LABEL_MAX) : '';
+    statuses[id] = {
+      label: label || DEFAULT_STATUSES[id]?.label || 'Status',
+      colour: isHexColour(value.colour) ? value.colour.toLowerCase() : DEFAULT_STATUSES[id]?.colour ?? CATEGORY_PALETTE[0],
+    };
+  }
+  if (Object.keys(statuses).length === 0) Object.assign(statuses, defaultStatuses());
+  for (const id of FIXED_STATUSES) statuses[id] ??= { ...DEFAULT_STATUSES[id] };
+  const listed = Array.isArray(order) ? (order as unknown[]).filter((id): id is string => typeof id === 'string' && !!statuses[id]) : [];
+  const unique = [...new Set(listed)];
+  const seen = new Set(unique);
+  const rest = Object.keys(statuses).filter((id) => !seen.has(id));
+  // Unlisted ones go in their default place where they have one, else before Done.
+  const statusOrder = [...unique];
+  for (const id of rest) {
+    const at = id === DONE ? statusOrder.length : statusOrder.indexOf(DONE);
+    statusOrder.splice(at < 0 ? statusOrder.length : at, 0, id);
+  }
+  return { statuses, statusOrder };
 }
 
 function normaliseFields(input: unknown): Record<string, FieldValue> {
@@ -1236,6 +1338,8 @@ function seedBoard(): BoardState {
     categoryOrder: [...DEFAULT_CATEGORY_ORDER],
     updateCategories: defaultUpdateCategories(),
     updateCategoryOrder: [...DEFAULT_UPDATE_CATEGORY_ORDER],
+    statuses: defaultStatuses(),
+    statusOrder: [...DEFAULT_STATUS_ORDER],
     projects: { [project.id]: project },
     clients: { [client.id]: client },
     clientOrder: [client.id],

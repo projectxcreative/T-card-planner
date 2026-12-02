@@ -7,15 +7,18 @@ import {
   groupPatch,
   groupRows,
   renumber,
+  nextSort,
   shownColumns,
+  sortBy,
   sortRows,
-  STATUS_COLOURS,
   type ColumnDef,
   type Group,
   type RowPatch,
+  type TableBoard,
   type TableRow,
+  type TableSort,
 } from '../../clientTable';
-import { STATUSES, type ClientBoard, type FieldValue, type Status } from '../../types';
+import type { ClientBoard, FieldValue } from '../../types';
 import ColumnEditor from './ColumnEditor';
 
 export interface Person {
@@ -26,7 +29,8 @@ export interface Person {
 
 interface Props {
   rows: TableRow[];
-  board: ClientBoard;
+  /** The layout, with the status list the Status column offers. */
+  board: TableBoard;
   /** The client's own sign-in view: their columns only, nothing editable. */
   portal?: boolean;
   /** Staff showing the table to the client: internal columns and unshared
@@ -45,6 +49,18 @@ interface Props {
   widths?: Record<string, number>;
   /** Set when the viewer can drag a heading's edge to resize it. */
   onWidth?: (id: string, width: number) => void;
+  /** Where this viewer's sort is remembered on this device. */
+  sortKey?: string;
+}
+
+function loadSort(key?: string): TableSort | null {
+  if (!key) return null;
+  try {
+    const v = JSON.parse(localStorage.getItem(key) ?? 'null');
+    return v && typeof v.id === 'string' && (v.dir === 1 || v.dir === -1) ? { id: v.id, dir: v.dir } : null;
+  } catch {
+    return null;
+  }
 }
 
 /* ---------- a small floating panel ---------- */
@@ -278,10 +294,26 @@ const COLUMN_WIDTHS: Record<ColumnDef['type'], number> = {
   link: 200,
 };
 
-const statusOf = (s: string): Status => ((STATUSES as readonly string[]).includes(s) ? (s as Status) : 'todo');
-
 export default function ClientTable(props: Props) {
-  const { rows, board, portal = false, presenting = false, readOnly = false, people = [], onBoard, onRow, onAdd, onOpen, actions, widths = {}, onWidth } = props;
+  const { rows, board, portal = false, presenting = false, readOnly = false, people = [], onBoard, onRow, onAdd, onOpen, actions, widths = {}, onWidth, sortKey } = props;
+  /** This viewer's own sort: never saved to the board, so it changes nothing
+   *  for anyone else. */
+  const [sort, setSortState] = useState<TableSort | null>(() => loadSort(sortKey));
+  const [sortFor, setSortFor] = useState(sortKey);
+  if (sortFor !== sortKey) {
+    setSortFor(sortKey);
+    setSortState(loadSort(sortKey));
+  }
+  const setSort = (next: TableSort | null) => {
+    setSortState(next);
+    if (!sortKey) return;
+    try {
+      if (next) localStorage.setItem(sortKey, JSON.stringify(next));
+      else localStorage.removeItem(sortKey);
+    } catch {
+      // private mode: the sort lasts until the page is closed
+    }
+  };
   /** A width being dragged, shown live before it is saved. */
   const [sizing, setSizing] = useState<{ id: string; width: number } | null>(null);
   const widthOf = (id: string, fallback: number) =>
@@ -341,9 +373,32 @@ export default function ClientTable(props: Props) {
     [rows, presenting, portal],
   );
   const cols = shownColumns(board, { presenting, portal });
-  const groups = groupRows(visibleRows, board, portal).filter((g) => g.rows.length > 0 || !(portal || presenting));
+  const names = Object.fromEntries(people.map((p) => [p.id, p.name]));
+  // A sort on a column that's no longer shown is ignored, not lost.
+  const activeSort = sort && (sort.id === 'title' || cols.some((c) => c.id === sort.id)) ? sort : null;
+  const groups = groupRows(visibleRows, board, portal)
+    .filter((g) => g.rows.length > 0 || !(portal || presenting))
+    .map((g) => (activeSort ? { ...g, rows: sortBy(g.rows, activeSort, cols, names) } : g));
   const groupBy = effectiveGroupBy(board, portal);
   const statusShown = cols.some((c) => c.id === 'status');
+  const statusCol = cols.find((c) => c.id === 'status');
+  const sortName = activeSort ? (activeSort.id === 'title' ? 'Item' : cols.find((c) => c.id === activeSort.id)?.name ?? '') : '';
+  const sortHead = (id: string, name: string) => {
+    const on = activeSort?.id === id ? activeSort.dir : 0;
+    return (
+      <button
+        type="button"
+        className={`ct-sort-btn${on ? ' is-on' : ''}`}
+        title={on === 1 ? `Sorted A to Z. Click for Z to A` : on === -1 ? 'Sorted Z to A. Click to go back to your own order' : `Sort by ${name}`}
+        onClick={() => setSort(nextSort(activeSort, id))}
+      >
+        <span className="ct-sort-name">{name}</span>
+        <span className="ct-sort-arrow" aria-hidden>
+          {on === 1 ? '↑' : on === -1 ? '↓' : '↕'}
+        </span>
+      </button>
+    );
+  };
 
   // Every group's table gets the same fixed widths, so the columns line up
   // from one group to the next.
@@ -367,6 +422,8 @@ export default function ClientTable(props: Props) {
     if (!row || !onRow) return;
     const patch = groupPatch(row, board, group.key);
     if (Object.keys(patch).length) onRow(rowId, patch);
+    // While sorted, the sort decides the order: a drop only changes group.
+    if (activeSort) return;
     // The new order across the whole table, with the row placed before its
     // target (or at the end of its new group).
     const others = sortRows(rows).filter((r) => r.id !== rowId);
@@ -400,6 +457,14 @@ export default function ClientTable(props: Props) {
             </button>
           ))}
         </div>
+        {activeSort && (
+          <span className="ct-sorted">
+            Sorted by {sortName}, {activeSort.dir === 1 ? 'A to Z' : 'Z to A'}
+            <button type="button" className="ct-linkish" onClick={() => setSort(null)}>
+              Back to my order
+            </button>
+          </span>
+        )}
         <span className="ct-bar-gap" />
         {editable && !presenting && (
           <button type="button" className="ghost" onClick={(e) => setPop({ kind: 'columns', anchor: e.currentTarget })}>
@@ -471,14 +536,15 @@ export default function ClientTable(props: Props) {
                   <thead>
                     <tr>
                       <th className="ct-grip-col" aria-hidden />
-                      <th className="ct-title-col">
-                        Item
+                      <th className="ct-title-col" aria-sort={activeSort?.id === 'title' ? (activeSort.dir === 1 ? 'ascending' : 'descending') : undefined}>
+                        {sortHead('title', 'Item')}
                         {handle('title', widthOf('title', TITLE_WIDTH))}
                       </th>
                       {cols.map((c) => (
                         <th
                           key={c.id}
                           className={`ct-head is-${c.type}${drag?.kind === 'col' && over === `c:${c.id}` ? ' is-target' : ''}`}
+                          aria-sort={activeSort?.id === c.id ? (activeSort.dir === 1 ? 'ascending' : 'descending') : undefined}
                           draggable={editable && !presenting}
                           onDragStart={(e) => {
                             e.dataTransfer.setData('text/plain', c.id);
@@ -503,14 +569,27 @@ export default function ClientTable(props: Props) {
                             setOver(null);
                           }}
                         >
-                          {editable && !presenting ? (
-                            <button type="button" className="ct-head-btn" onClick={(e) => setPop({ kind: 'column', anchor: e.currentTarget, col: c })}>
-                              {c.name}
-                              {c.internal && <span className="ct-internal">internal</span>}
-                            </button>
-                          ) : (
-                            c.name
-                          )}
+                          <span className="ct-head-inner">
+                            {sortHead(c.id, c.name)}
+                            {c.internal && !presenting && (
+                              <span className="ct-internal-icon" title="Internal: your client never sees this column" aria-label="internal">
+                                <svg viewBox="0 0 16 16" width="11" height="11" aria-hidden>
+                                  <path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2M3.5 7h9v7h-9z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+                                </svg>
+                              </span>
+                            )}
+                            {editable && !presenting && (
+                              <button
+                                type="button"
+                                className="ct-head-edit"
+                                title={`Edit the ${c.name} column`}
+                                aria-label={`Edit the ${c.name} column`}
+                                onClick={(e) => setPop({ kind: 'column', anchor: e.currentTarget, col: c })}
+                              >
+                                ⋯
+                              </button>
+                            )}
+                          </span>
                           {handle(c.id, widthOf(c.id, COLUMN_WIDTHS[c.type]))}
                         </th>
                       ))}
@@ -544,7 +623,7 @@ export default function ClientTable(props: Props) {
                         <td
                           className="ct-grip"
                           draggable={editable}
-                          title={editable ? 'Drag to move' : undefined}
+                          title={editable ? (activeSort ? 'Drag to another group (the sort sets the order)' : 'Drag to move') : undefined}
                           onDragStart={(e) => {
                             e.dataTransfer.setData('text/plain', r.id);
                             e.dataTransfer.effectAllowed = 'move';
@@ -627,10 +706,10 @@ export default function ClientTable(props: Props) {
                         <td key={c.id} className="ct-cell">
                           {c.id === 'status' && statusShown && g.rows.length > 0 && (
                             <div className="ct-dist" aria-label="Status mix">
-                              {STATUSES.map((s) => {
-                                const n = g.rows.filter((r) => statusOf(r.status) === s).length;
+                              {(statusCol?.options ?? []).map((s) => {
+                                const n = g.rows.filter((r) => r.status === s.id).length;
                                 return n ? (
-                                  <span key={s} title={`${s}: ${n}`} style={{ width: `${(n / g.rows.length) * 100}%`, background: STATUS_COLOURS[s] }} />
+                                  <span key={s.id} title={`${s.label}: ${n}`} style={{ width: `${(n / g.rows.length) * 100}%`, background: s.colour }} />
                                 ) : null;
                               })}
                             </div>

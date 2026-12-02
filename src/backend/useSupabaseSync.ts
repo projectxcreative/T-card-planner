@@ -33,6 +33,7 @@ const KEY_COLUMNS: Record<Table, string[]> = {
   card_field_values: ['card_id', 'column_id'],
   categories: ['id'],
   update_categories: ['id'],
+  statuses: ['id'],
   projects: ['id'],
   project_milestones: ['id'],
   expenses: ['id'],

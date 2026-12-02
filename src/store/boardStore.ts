@@ -7,6 +7,7 @@ import {
   type Card,
   type CardUpdate,
   type Category,
+  type StatusDef,
   type CategoryId,
   type Client,
   type LaneId,
@@ -35,6 +36,7 @@ import {
   reducer,
   save,
   strandedEvents,
+  uid,
   type Action,
   type BillingMonth,
 } from '../store';
@@ -385,6 +387,34 @@ export function useBoardActions() {
       if (!window.confirm('Put every category label and colour back to the defaults?')) return;
       snapshotBoard();
       dispatchBoardAction({ type: 'resetCategories' });
+    },
+
+    // Statuses
+    patchStatus: (id: string, patch: Partial<StatusDef>) => {
+      dispatchBoardAction({ type: 'status', id, patch });
+    },
+
+    addStatus: (label: string) => {
+      const board = getBoardState();
+      // The first colour the list isn't already using.
+      const used = new Set(Object.values(board.statuses).map((x) => x.colour.toLowerCase()));
+      const colour = CATEGORY_PALETTE.find((c) => !used.has(c)) ?? CATEGORY_PALETTE[board.statusOrder.length % CATEGORY_PALETTE.length];
+      dispatchBoardAction({ type: 'addStatus', id: uid(), status: { label, colour } });
+    },
+
+    moveStatus: (id: string, index: number) => {
+      dispatchBoardAction({ type: 'moveStatus', id, index });
+    },
+
+    deleteStatus: (id: string, moveTo: string) => {
+      snapshotBoard();
+      dispatchBoardAction({ type: 'deleteStatus', id, moveTo });
+    },
+
+    resetStatuses: () => {
+      if (!window.confirm('Put the four built-in statuses back to their original names and colours? Ones you added stay.')) return;
+      snapshotBoard();
+      dispatchBoardAction({ type: 'resetStatuses' });
     },
 
     // Update categories

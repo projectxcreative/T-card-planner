@@ -262,6 +262,8 @@ interface Board {
   categories: Record<string, unknown>;
   projects: Record<string, unknown>;
   clients: Record<string, unknown>;
+  /** Status names, edited in Settings. Older boards don't have them. */
+  statuses?: Record<string, unknown>;
 }
 
 interface RawCard {
@@ -440,7 +442,8 @@ function renderEvent(
 /** What the card says, as the body of the entry. */
 function describe(card: RawCard, status: string, board: Board, origin: string): string {
   const parts: string[] = [];
-  const facts: string[] = [STATUS_LABELS[status] ?? 'To do'];
+  const named = (board.statuses?.[status] as { label?: unknown } | undefined)?.label;
+  const facts: string[] = [typeof named === 'string' && named.trim() ? named.trim() : STATUS_LABELS[status] ?? 'To do'];
 
   const estimate = Number.isFinite(card.estimate) ? Number(card.estimate) : 0;
   if (estimate > 0) facts.push(`planned ${formatMinutes(estimate * 60)}`);

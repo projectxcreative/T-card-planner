@@ -353,4 +353,74 @@ end;
 $$;
 rollback;
 
+/* ---------- custom statuses ---------- */
+
+-- Staff add one, cards can use it, and the portal and public links list it.
+insert into public.statuses (id, label, colour, sort_order) values ('review', 'With client', '#7b4a9e', 5);
+update public.cards set status = 'review' where id = 'c-acme-shared';
+update public.client_boards set public_mode = 'edit' where client_id = 'acme';
+
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+do $$
+begin
+  assert (select count(*) from public.portal_statuses) = 5, 'a client reads the status list';
+  assert (select label from public.portal_statuses where id = 'review') = 'With client', 'with its names';
+  assert (select portal_column from public.portal_cards where id = 'c-acme-shared') = 'in_progress', 'a custom status counts as in progress';
+end;
+$$;
+select pg_temp.expect_denied($$insert into public.statuses (id, label, colour) values ('x', 'x', '#000000')$$);
+do $$
+begin
+  update public.statuses set label = 'hacked';
+  assert (select count(*) from public.statuses) = 0, 'a client reads nothing from the statuses table itself';
+end;
+$$;
+rollback;
+
+begin;
+set local role anon;
+select pg_temp.expect_denied($$select * from public.portal_statuses$$);
+select pg_temp.expect_denied($$select * from public.statuses$$);
+do $$
+declare j jsonb;
+begin
+  j := public.public_board('acme-public-token-0123456789abcdef0123456789');
+  assert jsonb_array_length(j -> 'statuses') = 5, 'a public link lists the statuses';
+  assert j -> 'statuses' -> 4 ->> 'id' = 'review', 'in order';
+  begin
+    perform public.public_board_update('acme-public-token-0123456789abcdef0123456789', 'c-acme-shared', '{"status":"nonsense"}');
+    raise exception 'unknown status accepted';
+  exception when invalid_parameter_value then null;
+  end;
+  perform public.public_board_update('acme-public-token-0123456789abcdef0123456789', 'c-acme-shared', '{"status":"doing"}');
+end;
+$$;
+rollback;
+
+-- Todo and done can't be removed; removing another moves its cards to todo.
+do $$
+begin
+  begin
+    delete from public.statuses where id = 'done';
+    raise exception 'done was removed';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    delete from public.statuses where id = 'todo';
+    raise exception 'todo was removed';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    update public.cards set status = 'nonsense' where id = 'c-acme-shared';
+    raise exception 'unknown status stored';
+  exception when foreign_key_violation then null;
+  end;
+  delete from public.statuses where id = 'review';
+  assert (select status from public.cards where id = 'c-acme-shared') = 'todo', 'cards of a removed status go to todo';
+end;
+$$;
+update public.client_boards set public_mode = 'off' where client_id = 'acme';
+
 \echo 'All access tests passed.'
