@@ -15,7 +15,9 @@ import type {
   Card,
   CardUpdate,
   Client,
+  ClientBoard,
   Expense,
+  FieldValue,
   Project,
   ProjectMilestone,
 } from '../types';
@@ -26,6 +28,8 @@ export type Row = Record<string, unknown>;
  *  run in the reverse order. */
 export const TABLES = [
   'clients',
+  'client_boards',
+  'client_columns',
   'categories',
   'update_categories',
   'projects',
@@ -33,6 +37,7 @@ export const TABLES = [
   'expenses',
   'cards',
   'card_tags',
+  'card_field_values',
   'card_updates',
   'attachments',
   'orphaned_events',
@@ -52,6 +57,8 @@ export function emptyRows(): Rows {
 /** The key a row is stored under in a Rows map: its primary key. */
 export function rowKey(table: Table, row: Row): string {
   if (table === 'card_tags') return `${row.card_id}:${row.client_id}`;
+  if (table === 'card_field_values') return `${row.card_id}:${row.column_id}`;
+  if (table === 'client_boards') return String(row.client_id);
   if (table === 'orphaned_events') return String(row.event_id);
   return String(row.id);
 }
@@ -91,6 +98,37 @@ export function rowsToBoard(rows: Rows): BoardState {
   const clientRows = all('clients').sort(byOrder);
   for (const r of clientRows) {
     clients[String(r.id)] = { id: String(r.id), name: String(r.name ?? ''), colour: String(r.colour ?? '#64748b') };
+  }
+
+  const clientBoards: Record<string, ClientBoard> = {};
+  const boardOf = (clientId: string) =>
+    (clientBoards[clientId] ??= { groupBy: 'status', order: [], hidden: [], columns: [] });
+  const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  for (const r of all('client_boards')) {
+    const b = boardOf(String(r.client_id));
+    b.groupBy = String(r.group_by ?? 'status');
+    b.order = strings(r.column_order);
+    b.hidden = strings(r.hidden);
+  }
+  for (const r of all('client_columns').sort(byOrder)) {
+    boardOf(String(r.client_id)).columns.push({
+      id: String(r.id),
+      name: String(r.name ?? ''),
+      type: r.type as ClientBoard['columns'][number]['type'],
+      options: (Array.isArray(r.options) ? r.options : []).map((o: Row) => ({
+        id: String(o.id),
+        label: String(o.label ?? ''),
+        colour: String(o.colour ?? '#64748b'),
+      })),
+      internal: Boolean(r.internal),
+    });
+  }
+  const fieldsByCard = new Map<string, Record<string, FieldValue>>();
+  for (const r of all('card_field_values')) {
+    const key = String(r.card_id);
+    const fields = fieldsByCard.get(key) ?? {};
+    fields[String(r.column_id)] = r.value as FieldValue;
+    fieldsByCard.set(key, fields);
   }
 
   const categoryRows = all('categories').sort(byOrder);
@@ -196,6 +234,9 @@ export function rowsToBoard(rows: Rows): BoardState {
       attachments: attachmentsByCard.get(id) ?? [],
       createdAt: String(r.created_at ?? ''),
       updatedAt: String(r.updated_at ?? ''),
+      clientVisible: Boolean(r.client_visible),
+      fields: fieldsByCard.get(id) ?? {},
+      boardPosition: num(r.board_position),
     };
     const lane = typeof r.lane === 'string' && (r.lane === BACKLOG || DAY.test(r.lane)) ? r.lane : BACKLOG;
     (lanes[lane] ??= []).push(id);
@@ -217,6 +258,7 @@ export function rowsToBoard(rows: Rows): BoardState {
     clients,
     clientOrder: clientRows.map((r) => String(r.id)),
     orphanedEvents: all('orphaned_events').map((r) => String(r.event_id)),
+    clientBoards,
   } as BoardState;
 }
 
@@ -242,6 +284,26 @@ export function boardToRows(board: BoardState, previous: Rows = emptyRows()): Ro
     const c = board.clients[id];
     put('clients', { id, name: c.name, colour: c.colour, sort_order: i });
   });
+
+  const columnClient = new Map<string, string>();
+  for (const [clientId, b] of Object.entries(board.clientBoards ?? {})) {
+    if (!clientExists(clientId)) continue;
+    put('client_boards', { client_id: clientId, group_by: b.groupBy, column_order: b.order, hidden: b.hidden });
+    b.columns.forEach((col, i) => {
+      columnClient.set(col.id, clientId);
+      put('client_columns', {
+        id: col.id,
+        client_id: clientId,
+        name: col.name,
+        type: col.type,
+        // Keys in the order Postgres keeps them in jsonb, so a load followed
+        // by a save compares equal.
+        options: col.options.map((o) => ({ id: o.id, label: o.label, colour: o.colour })),
+        internal: col.internal,
+        sort_order: i,
+      });
+    });
+  }
 
   const order = (ids: string[], map: Record<string, unknown>) => {
     const out = ids.filter((id) => Object.hasOwn(map, id));
@@ -331,13 +393,18 @@ export function boardToRows(board: BoardState, previous: Rows = emptyRows()): Ro
       project_id: c.projectId && board.projects[c.projectId] ? c.projectId : null,
       client_id: owner,
       // Sharing survives a change of owner only while there is an owner.
-      client_visible: owner ? ((prev?.client_visible as boolean) ?? false) : false,
+      client_visible: owner ? (c.clientVisible ?? (prev?.client_visible as boolean) ?? false) : false,
+      board_position: c.boardPosition ?? 0,
       assignee_id: c.assigneeId && UUID.test(c.assigneeId) ? c.assigneeId : null,
       publish: Boolean(c.publish),
       event_id: c.eventId ?? null,
       completed_at: c.completedAt ?? null,
     });
     for (const tag of tags) if (tag !== owner) put('card_tags', { card_id: c.id, client_id: tag });
+    for (const [columnId, value] of Object.entries(c.fields ?? {})) {
+      if (!columnClient.has(columnId) || value === '' || value === null || value === undefined) continue;
+      put('card_field_values', { card_id: c.id, column_id: columnId, value });
+    }
     for (const u of c.updates ?? []) {
       put('card_updates', {
         id: u.id,

@@ -1,0 +1,136 @@
+import { useCallback, useMemo, useState } from 'react';
+import { copyColumns, emptyBoard, type RowPatch, type TableRow } from '../../clientTable';
+import { useLookups } from '../../lookups';
+import { newCard, uid } from '../../store';
+import { dispatchBoardAction, useBoard } from '../../store/boardStore';
+import { usingSupabase } from '../../backend/supabase';
+import { BACKLOG, type Card, type Client, type ClientBoard, type LaneId } from '../../types';
+import ClientTable, { Popover } from './ClientTable';
+import SharePanel from './SharePanel';
+
+interface Props {
+  client: Client;
+  cards: { card: Card; lane: LaneId }[];
+  presenting: boolean;
+  onPresent: (on: boolean) => void;
+  onOpenCard: (id: string) => void;
+  locked?: boolean;
+}
+
+/** The client a card is shared with: its first client, or its project's. */
+function ownerOf(card: Card, clients: Record<string, Client>, projectClient: string | null): string | null {
+  return card.clients.find((id) => clients[id]) ?? (projectClient && clients[projectClient] ? projectClient : null);
+}
+
+/** The client table as staff use it: editable, with sharing and the
+ *  "client view" switch. */
+export default function StaffClientTable({ client, cards, presenting, onPresent, onOpenCard, locked }: Props) {
+  const { clients, projects, users, categoryOrder, clientOrder } = useLookups();
+  const saved = useBoard((b) => b.clientBoards?.[client.id]);
+  const boards = useBoard((b) => b.clientBoards);
+  const board = saved ?? emptyBoard();
+  const [pop, setPop] = useState<{ kind: 'share' | 'copy'; anchor: HTMLElement } | null>(null);
+
+  const rows: TableRow[] = useMemo(
+    () =>
+      cards.map(({ card }) => {
+        const project = card.projectId ? projects[card.projectId] : undefined;
+        return {
+          id: card.id,
+          title: card.title,
+          status: card.status,
+          dueDate: card.dueDate,
+          assigneeId: card.assigneeId ?? null,
+          estimate: card.estimate,
+          projectTitle: project?.title ?? '',
+          clientVisible: card.clientVisible === true,
+          shareable: ownerOf(card, clients, project?.clientId ?? null) === client.id,
+          fields: card.fields ?? {},
+          position: card.boardPosition ?? 0,
+          createdAt: card.createdAt,
+        };
+      }),
+    [cards, projects, clients, client.id],
+  );
+
+  const setBoard = useCallback(
+    (next: ClientBoard) => dispatchBoardAction({ type: 'clientBoard', clientId: client.id, board: next }),
+    [client.id],
+  );
+  const patchRow = useCallback((id: string, patch: RowPatch) => dispatchBoardAction({ type: 'update', id, patch }), []);
+  const addRow = useCallback(
+    (patch: RowPatch) => {
+      const card = newCard('', { colour: categoryOrder[0] ?? 'slate', clients: [client.id], ...patch });
+      dispatchBoardAction({ type: 'add', lane: BACKLOG, card });
+    },
+    [client.id, categoryOrder],
+  );
+
+  const otherBoards = clientOrder.filter((id) => id !== client.id && (boards?.[id]?.columns.length ?? 0) > 0);
+  const people = users.map((u) => ({ id: u.id, name: u.name || u.email || 'Team member', colour: u.colour }));
+
+  const actions = (
+    <>
+      {!presenting && board.columns.length === 0 && otherBoards.length > 0 && (
+        <button type="button" className="ghost" onClick={(e) => setPop({ kind: 'copy', anchor: e.currentTarget })}>
+          Copy columns from…
+        </button>
+      )}
+      {!presenting && usingSupabase && (
+        <button type="button" className="ghost" onClick={(e) => setPop({ kind: 'share', anchor: e.currentTarget })}>
+          Share
+        </button>
+      )}
+      <button
+        type="button"
+        className={presenting ? 'ghost ct-presenting' : 'ghost'}
+        aria-pressed={presenting}
+        title="Show the table as your client sees it: no internal columns, only cards you've shared"
+        onClick={() => onPresent(!presenting)}
+      >
+        {presenting ? 'Exit client view' : 'Client view'}
+      </button>
+    </>
+  );
+
+  return (
+    <div inert={locked || undefined}>
+      <ClientTable
+        rows={rows}
+        board={board}
+        presenting={presenting}
+        readOnly={locked}
+        people={people}
+        onBoard={setBoard}
+        onRow={patchRow}
+        onAdd={addRow}
+        onOpen={onOpenCard}
+        actions={actions}
+      />
+      {pop?.kind === 'share' && (
+        <Popover anchor={pop.anchor} onClose={() => setPop(null)} width={320}>
+          <SharePanel clientId={client.id} clientName={client.name} />
+        </Popover>
+      )}
+      {pop?.kind === 'copy' && (
+        <Popover anchor={pop.anchor} onClose={() => setPop(null)} width={240}>
+          <h4 className="ct-pop-title">Copy columns from</h4>
+          {otherBoards.map((id) => (
+            <button
+              key={id}
+              type="button"
+              className="ct-menu-item"
+              onClick={() => {
+                setBoard(copyColumns(boards![id], uid));
+                setPop(null);
+              }}
+            >
+              {clients[id]?.name}
+              <small>{boards![id].columns.length} columns</small>
+            </button>
+          ))}
+        </Popover>
+      )}
+    </div>
+  );
+}

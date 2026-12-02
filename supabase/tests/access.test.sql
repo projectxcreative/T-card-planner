@@ -205,4 +205,77 @@ end;
 $$;
 rollback;
 
+/* ---------- client tables: custom columns ---------- */
+
+update public.cards set client_visible = (id in ('c-acme-shared', 'c-beta-shared'));
+
+insert into public.client_boards (client_id, group_by, column_order) values
+  ('acme', 'col-area', '["status","col-area","col-cost"]'),
+  ('beta', 'status', '[]');
+insert into public.client_columns (id, client_id, name, type, options, internal) values
+  ('col-area', 'acme', 'Subject area', 'label', '[{"id":"seo","label":"SEO","colour":"#0f8f8a"}]', false),
+  ('col-cost', 'acme', 'Our cost', 'number', '[]', true),
+  ('col-beta', 'beta', 'Channel', 'text', '[]', false);
+insert into public.card_field_values (card_id, column_id, value) values
+  ('c-acme-shared', 'col-area', '"seo"'),
+  ('c-acme-shared', 'col-cost', '250'),
+  ('c-acme-private', 'col-area', '"seo"'),
+  ('c-beta-shared', 'col-area', '"seo"'),
+  ('c-beta-shared', 'col-beta', '"Email"');
+
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+do $$
+begin
+  assert (select count(*) from public.portal_client_boards) = 1, 'alice sees only Acme''s layout';
+  assert (select group_by from public.portal_client_boards) = 'col-area', 'alice sees Acme''s grouping';
+  assert (select count(*) from public.portal_client_columns) = 1, 'alice sees one column: not internal, not Beta''s';
+  assert (select id from public.portal_client_columns) = 'col-area', 'alice sees the wrong column';
+  assert (select count(*) from public.portal_card_field_values) = 1, 'alice sees one value: shared card, public column';
+  assert (select card_id from public.portal_card_field_values) = 'c-acme-shared', 'alice sees the wrong value';
+  assert (select board_position from public.portal_cards) = 0, 'portal cards carry their table position';
+  assert (select count(*) from public.client_columns) = 0, 'clients read no column rows directly';
+  assert (select count(*) from public.card_field_values) = 0, 'clients read no value rows directly';
+  assert (select count(*) from public.client_boards) = 0, 'clients read no layout rows directly';
+end;
+$$;
+select pg_temp.expect_denied($$select * from public.client_access('acme')$$);
+select pg_temp.expect_denied($$insert into public.client_columns (client_id, name, type) values ('acme', 'x', 'text')$$);
+do $$
+declare n int;
+begin
+  update public.card_field_values set value = '"x"';
+  get diagnostics n = row_count;
+  assert n = 0, 'alice must not change values';
+end;
+$$;
+rollback;
+
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b1', true);
+do $$
+begin
+  assert (select count(*) from public.portal_client_columns) = 1, 'bob sees only Beta''s column';
+  assert (select count(*) from public.portal_card_field_values) = 1, 'bob sees only Beta''s value, not Acme''s column on his card';
+  assert (select column_id from public.portal_card_field_values) = 'col-beta', 'bob sees the wrong value';
+end;
+$$;
+rollback;
+
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000005a', true);
+do $$
+begin
+  assert (select count(*) from public.client_columns) = 3, 'staff see every column';
+  assert (select count(*) from public.card_field_values) = 5, 'staff see every value';
+  assert (select count(*) from public.client_access('acme')) = 1, 'staff see who can open Acme';
+  assert (select email from public.client_access('acme')) = 'alice@acme.test', 'with their email';
+  insert into public.client_columns (client_id, name, type) values ('acme', 'Notes', 'text');
+end;
+$$;
+rollback;
+
 \echo 'All access tests passed.'

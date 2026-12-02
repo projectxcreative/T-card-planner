@@ -25,7 +25,12 @@ import {
   projectTotal,
   defaultCategories,
   defaultUpdateCategories,
+  TABLE_COLUMN_NAME_MAX,
+  TABLE_COLUMN_TYPES,
   type Attachment,
+  type ClientBoard,
+  type FieldValue,
+  type TableColumn,
   type BoardState,
   type Card,
   type CardUpdate,
@@ -218,6 +223,7 @@ export type Action =
   | { type: 'addClient'; client: Client }
   | { type: 'updateClient'; id: string; patch: Partial<Client> }
   | { type: 'deleteClient'; id: string }
+  | { type: 'clientBoard'; clientId: string; board: ClientBoard }
   /** Entries to take off the calendar, and the acknowledgement they are gone. */
   | { type: 'orphanEvents'; ids: string[] }
   | { type: 'eventsRemoved'; ids: string[] }
@@ -773,7 +779,30 @@ export function reducer(state: BoardState, action: Action): BoardState {
       for (const [id, project] of Object.entries(state.projects)) {
         projects[id] = project.clientId === action.id ? { ...project, clientId: null } : project;
       }
-      return { ...state, clients, clientOrder: state.clientOrder.filter((x) => x !== action.id), cards, projects };
+      const clientBoards = { ...(state.clientBoards ?? {}) };
+      delete clientBoards[action.id];
+      return { ...state, clients, clientOrder: state.clientOrder.filter((x) => x !== action.id), cards, projects, clientBoards };
+    }
+
+    case 'clientBoard': {
+      if (!state.clients[action.clientId]) return state;
+      const before = state.clientBoards?.[action.clientId];
+      const kept = new Set(action.board.columns.map((c) => c.id));
+      const gone = (before?.columns ?? []).map((c) => c.id).filter((id) => !kept.has(id));
+      let cards = state.cards;
+      if (gone.length) {
+        cards = {};
+        for (const [id, card] of Object.entries(state.cards)) {
+          if (!card.fields || !gone.some((g) => g in card.fields!)) {
+            cards[id] = card;
+            continue;
+          }
+          const fields = { ...card.fields };
+          for (const g of gone) delete fields[g];
+          cards[id] = { ...card, fields };
+        }
+      }
+      return { ...state, cards, clientBoards: { ...(state.clientBoards ?? {}), [action.clientId]: action.board } };
     }
 
     case 'orphanEvents': {
@@ -1049,6 +1078,9 @@ export function normalise(input: unknown): BoardState {
       attachments: normaliseAttachments((value as Partial<Card>).attachments),
       createdAt: value.createdAt ?? new Date().toISOString(),
       updatedAt: value.updatedAt ?? new Date().toISOString(),
+      clientVisible: (value as Partial<Card>).clientVisible === true,
+      fields: normaliseFields((value as Partial<Card>).fields),
+      boardPosition: Number.isFinite((value as Partial<Card>).boardPosition) ? Number((value as Partial<Card>).boardPosition) : 0,
     };
   }
 
@@ -1086,7 +1118,46 @@ export function normalise(input: unknown): BoardState {
     orphanedEvents: Array.isArray(raw.orphanedEvents)
       ? capOrphans((raw.orphanedEvents as unknown[]).filter((id): id is string => typeof id === 'string'))
       : [],
+    clientBoards: normaliseClientBoards(raw.clientBoards, clients),
   };
+}
+
+function normaliseFields(input: unknown): Record<string, FieldValue> {
+  const out: Record<string, FieldValue> = {};
+  if (!input || typeof input !== 'object') return out;
+  for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+    if (typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) out[k] = v;
+  }
+  return out;
+}
+
+const HEX = /^#[0-9a-fA-F]{6}$/;
+
+function normaliseClientBoards(input: unknown, clients: Record<string, Client>): Record<string, ClientBoard> {
+  const out: Record<string, ClientBoard> = {};
+  if (!input || typeof input !== 'object') return out;
+  for (const [clientId, raw] of Object.entries(input as Record<string, Partial<ClientBoard>>)) {
+    if (!clients[clientId] || !raw || typeof raw !== 'object') continue;
+    const columns: TableColumn[] = (Array.isArray(raw.columns) ? raw.columns : [])
+      .filter((c): c is TableColumn => !!c && typeof c.id === 'string' && TABLE_COLUMN_TYPES.includes(c.type))
+      .map((c) => ({
+        id: c.id,
+        name: typeof c.name === 'string' ? c.name.slice(0, TABLE_COLUMN_NAME_MAX) : '',
+        type: c.type,
+        options: (Array.isArray(c.options) ? c.options : [])
+          .filter((o) => o && typeof o.id === 'string')
+          .map((o) => ({ id: o.id, label: String(o.label ?? ''), colour: HEX.test(String(o.colour)) ? o.colour : '#64748b' })),
+        internal: c.internal === true,
+      }));
+    const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+    out[clientId] = {
+      groupBy: typeof raw.groupBy === 'string' && raw.groupBy ? raw.groupBy : 'status',
+      order: strings(raw.order),
+      hidden: strings(raw.hidden),
+      columns,
+    };
+  }
+  return out;
 }
 
 export function load(workspaceId = 'default'): BoardState {
