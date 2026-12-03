@@ -3776,3 +3776,21 @@ button.chip:hover { transform: translateY(-1px); }
 .ct-head-edit:hover { color: var(--text); background: var(--surface-2); }
 @media (hover: none) { .ct-head-edit { opacity: 1; } }
 .ct-sorted { display: inline-flex; align-items: center; gap: 8px; font-size: var(--t-micro, 12px); color: var(--text-dim); }
+
+/* ---------- client icon ---------- */
+.client-badge { display: inline-flex; align-items: center; justify-content: center; flex: none; border-radius: 7px; border: 2px solid transparent; line-height: 1; overflow: hidden; box-sizing: border-box; vertical-align: middle; }
+.client-badge.is-image { border-width: 2px; }
+.client-badge img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.client-badge-btn { border: 0; background: none; padding: 0; cursor: pointer; border-radius: 8px; display: inline-flex; }
+.client-badge-btn:hover .client-badge, .client-badge-btn:focus-visible .client-badge { box-shadow: 0 0 0 2px var(--accent); }
+.client-emoji-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; margin: 4px 0 8px; }
+.client-emoji-grid button { border: 1px solid var(--line-soft); background: var(--surface-2); border-radius: 6px; font-size: 18px; padding: 3px 0; cursor: pointer; }
+.client-emoji-grid button.is-on, .client-emoji-grid button:hover { border-color: var(--accent); }
+.client-icon-row { flex-direction: row; align-items: center; justify-content: space-between; }
+.split-item-title { display: flex; align-items: center; gap: 6px; }
+
+/* ---------- client table: columns menu ---------- */
+.ct-cols { width: 100%; border-collapse: collapse; font-size: var(--t-body); }
+.ct-cols th { text-align: left; font-weight: 600; font-size: var(--t-micro, 12px); color: var(--text-dim); padding: 4px 6px; border-bottom: 1px solid var(--line-soft); }
+.ct-cols td { padding: 5px 6px; border-bottom: 1px solid var(--line-soft); }
+.ct-cols th:not(:first-child), .ct-cols td:not(:first-child) { text-align: center; width: 70px; }

@@ -76,6 +76,21 @@ export function indexRows(fetched: Partial<Record<Table, Row[]>>): Rows {
 
 /* ---------- rows -> board ---------- */
 
+function widthsOf(v: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+  for (const [k, n] of Object.entries(v as Record<string, unknown>)) if (typeof n === 'number') out[k] = n;
+  return out;
+}
+
+/** An object with its keys in the order Postgres keeps them in jsonb
+ *  (shorter keys first, then byte order), so a load followed by a save
+ *  compares equal and isn't written again. */
+export function jsonbObject<T>(o: Record<string, T>): Record<string, T> {
+  const keys = Object.keys(o).sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0));
+  return Object.fromEntries(keys.map((k) => [k, o[k]]));
+}
+
 const num = (v: unknown) => (typeof v === 'number' ? v : Number(v ?? 0) || 0);
 const strOrNull = (v: unknown) => (typeof v === 'string' && v ? v : null);
 const byOrder = (a: Row, b: Row) => num(a.sort_order) - num(b.sort_order);
@@ -98,7 +113,12 @@ export function rowsToBoard(rows: Rows): BoardState {
   const clients: Record<string, Client> = {};
   const clientRows = all('clients').sort(byOrder);
   for (const r of clientRows) {
-    clients[String(r.id)] = { id: String(r.id), name: String(r.name ?? ''), colour: String(r.colour ?? '#64748b') };
+    clients[String(r.id)] = {
+      id: String(r.id),
+      name: String(r.name ?? ''),
+      colour: String(r.colour ?? '#64748b'),
+      icon: typeof r.icon === 'string' && r.icon ? r.icon : null,
+    };
   }
 
   const clientBoards: Record<string, ClientBoard> = {};
@@ -112,6 +132,8 @@ export function rowsToBoard(rows: Rows): BoardState {
     b.hidden = strings(r.hidden);
     b.publicMode = r.public_mode === 'view' || r.public_mode === 'edit' ? r.public_mode : 'off';
     b.publicToken = typeof r.public_token === 'string' ? r.public_token : null;
+    b.widths = widthsOf(r.column_widths);
+    b.clientHidden = strings(r.client_hidden);
   }
   for (const r of all('client_columns').sort(byOrder)) {
     boardOf(String(r.client_id)).columns.push({
@@ -290,7 +312,7 @@ export function boardToRows(board: BoardState, previous: Rows = emptyRows()): Ro
   for (const id of Object.keys(board.clients)) if (!clientOrder.includes(id)) clientOrder.push(id);
   clientOrder.forEach((id, i) => {
     const c = board.clients[id];
-    put('clients', { id, name: c.name, colour: c.colour, sort_order: i });
+    put('clients', { id, name: c.name, colour: c.colour, icon: c.icon ?? null, sort_order: i });
   });
 
   const columnClient = new Map<string, string>();
@@ -303,6 +325,8 @@ export function boardToRows(board: BoardState, previous: Rows = emptyRows()): Ro
       hidden: b.hidden,
       public_mode: b.publicMode ?? 'off',
       public_token: b.publicToken ?? null,
+      column_widths: jsonbObject(b.widths ?? {}),
+      client_hidden: b.clientHidden ?? [],
     });
     b.columns.forEach((col, i) => {
       columnClient.set(col.id, clientId);

@@ -7,6 +7,7 @@ import {
   BUILTIN_COLUMNS,
   GROUP_MONTH,
   GROUP_NONE,
+  GROUP_PROJECT,
   GROUP_STATUS,
   DEFAULT_STATUSES,
   DEFAULT_STATUS_ORDER,
@@ -196,9 +197,31 @@ export function allColumns(board: TableBoard, portal = false): ColumnDef[] {
 /** What the viewer sees: hidden columns dropped, and internal ones too while
  *  presenting. */
 export function shownColumns(board: TableBoard, opts: { presenting?: boolean; portal?: boolean } = {}): ColumnDef[] {
+  const clientView = opts.presenting || opts.portal;
   return allColumns(board, opts.portal).filter(
-    (c) => !board.hidden.includes(c.id) && !(opts.presenting && c.internal),
+    (c) => !board.hidden.includes(c.id) && !(clientView && !clientSees(board, c)),
   );
+}
+
+/** Built-in columns a client can be shown at all. */
+export const CLIENT_BUILTINS = PORTAL_BUILTINS;
+
+/** Whether the client sees a column: custom ones unless internal, built-in
+ *  ones that a client may see unless staff have hidden them from the client. */
+export function clientSees(board: ClientBoard, col: ColumnDef): boolean {
+  if (col.internal) return false;
+  if (col.builtin) return CLIENT_BUILTINS.includes(col.id) && !(board.clientHidden ?? []).includes(col.id);
+  return true;
+}
+
+/** The change that shows a column to the client, or keeps it from them. */
+export function setClientSees(board: ClientBoard, col: ColumnDef, sees: boolean): Partial<ClientBoard> {
+  if (col.builtin) {
+    if (!CLIENT_BUILTINS.includes(col.id)) return {};
+    const rest = (board.clientHidden ?? []).filter((id) => id !== col.id);
+    return { clientHidden: sees ? rest : [...rest, col.id] };
+  }
+  return { columns: board.columns.map((c) => (c.id === col.id ? { ...c, internal: !sees } : c)) };
 }
 
 /** The ways a table can be grouped: [id, label]. */
@@ -206,7 +229,10 @@ export function groupChoices(board: TableBoard, portal = false): [string, string
   const labels = allColumns(board, portal)
     .filter((c) => !c.builtin && c.type === 'label')
     .map((c): [string, string] => [c.id, c.name]);
-  return [...labels, [GROUP_MONTH, 'Month'], [GROUP_STATUS, 'Status'], [GROUP_NONE, 'None']];
+  // A client can group by project only if they can see the project column.
+  const project = allColumns(board, portal).find((c) => c.id === GROUP_PROJECT);
+  const byProject: [string, string][] = project && (!portal || clientSees(board, project)) ? [[GROUP_PROJECT, 'Project']] : [];
+  return [...labels, [GROUP_MONTH, 'Month'], [GROUP_STATUS, 'Status'], ...byProject, [GROUP_NONE, 'None']];
 }
 
 export function effectiveGroupBy(board: TableBoard, portal = false): string {
@@ -243,6 +269,18 @@ export function groupRows(rows: TableRow[], board: TableBoard, portal = false): 
       rows: sorted.filter((r) => monthKey(r.dueDate) === key),
     }));
   }
+  if (by === GROUP_PROJECT) {
+    // A to Z by project name, cards with no project last.
+    const names = [...new Set(sorted.map((r) => r.projectTitle))].sort((a, b) =>
+      !a ? 1 : !b ? -1 : a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }),
+    );
+    return names.map((name, i) => ({
+      key: name,
+      name: name || 'No project',
+      colour: name ? MONTH_COLOURS[i % MONTH_COLOURS.length] : '#8b98a9',
+      rows: sorted.filter((r) => r.projectTitle === name),
+    }));
+  }
   const col = allColumns(board, portal).find((c) => c.id === by)!;
   const groups: Group[] = col.options.map((o) => ({
     key: o.id,
@@ -263,7 +301,8 @@ export function groupRows(rows: TableRow[], board: TableBoard, portal = false): 
 /** The change that moves a row into a group. */
 export function groupPatch(row: TableRow, board: TableBoard, key: string): RowPatch {
   const by = effectiveGroupBy(board);
-  if (by === GROUP_NONE) return {};
+  // A card's project is changed on the card, not by dragging between groups.
+  if (by === GROUP_NONE || by === GROUP_PROJECT) return {};
   if (by === GROUP_MONTH) {
     if (!key) return { dueDate: null };
     if (monthKey(row.dueDate) === key) return {};
