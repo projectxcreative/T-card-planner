@@ -52,3 +52,25 @@ test('client icons: an emoji or a small image, nothing else', () => {
   assert.ok(!isClientIcon('javascript:alert(1) and more text'));
   assert.ok(!isClientIcon(''));
 });
+
+test('grouping by project: A to Z, no project last, offered to clients only if they see the column', async () => {
+  const { groupRows, groupChoices, groupPatch, emptyBoard } = await import('./clientTable.ts');
+  const base = { status: 'todo', dueDate: null, assigneeId: null, estimate: 0, clientVisible: true, shareable: true, fields: {}, createdAt: '' };
+  const rows = [
+    { ...base, id: 'a', title: 'a', projectTitle: 'Website', position: 0 },
+    { ...base, id: 'b', title: 'b', projectTitle: '', position: 1 },
+    { ...base, id: 'c', title: 'c', projectTitle: 'Brand', position: 2 },
+    { ...base, id: 'd', title: 'd', projectTitle: 'Website', position: 3 },
+  ];
+  const board = { ...emptyBoard(), groupBy: 'project' };
+  const groups = groupRows(rows, board);
+  assert.deepEqual(groups.map((g) => g.name), ['Brand', 'Website', 'No project']);
+  assert.deepEqual(groups[1].rows.map((r) => r.id), ['a', 'd']);
+  assert.deepEqual(groupPatch(rows[0], board, 'Brand'), {});
+  assert.ok(groupChoices(board).some(([id]) => id === 'project'));
+  assert.ok(groupChoices(board, true).some(([id]) => id === 'project'));
+  const hidden = { ...board, clientHidden: ['project'] };
+  assert.ok(!groupChoices(hidden, true).some(([id]) => id === 'project'));
+  // A client who can't see projects gets the board grouped by status instead.
+  assert.ok(!groupRows(rows, hidden, true).some((g) => g.name === 'Website'));
+});

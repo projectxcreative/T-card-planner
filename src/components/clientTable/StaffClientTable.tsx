@@ -89,11 +89,12 @@ export default function StaffClientTable({ client, cards, presenting, onPresent,
   );
   const patchRow = useCallback((id: string, patch: RowPatch) => dispatchBoardAction({ type: 'update', id, patch }), []);
   const addRow = useCallback(
-    (patch: RowPatch) => {
-      const card = newCard('', { colour: categoryOrder[0] ?? 'slate', clients: [client.id], ...patch });
+    (patch: RowPatch, sameProjectAs?: string) => {
+      const projectId = sameProjectAs ? cards.find(({ card }) => card.id === sameProjectAs)?.card.projectId ?? null : null;
+      const card = newCard('', { colour: categoryOrder[0] ?? 'slate', clients: [client.id], ...(projectId ? { projectId } : {}), ...patch });
       dispatchBoardAction({ type: 'add', lane: BACKLOG, card });
     },
-    [client.id, categoryOrder],
+    [client.id, categoryOrder, cards],
   );
 
   const otherBoards = clientOrder.filter((id) => id !== client.id && (boards?.[id]?.columns.length ?? 0) > 0);

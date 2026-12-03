@@ -606,6 +606,7 @@ export type BuiltinColumnId = (typeof BUILTIN_COLUMNS)[number];
 export const GROUP_MONTH = 'month';
 export const GROUP_STATUS = 'status';
 export const GROUP_NONE = 'none';
+export const GROUP_PROJECT = 'project';
 
 export interface ClientBoard {
   groupBy: string;

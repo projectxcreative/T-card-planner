@@ -20,7 +20,7 @@ import {
   type TableRow,
   type TableSort,
 } from '../../clientTable';
-import type { ClientBoard, FieldValue } from '../../types';
+import { GROUP_PROJECT, type ClientBoard, type FieldValue } from '../../types';
 import ColumnEditor from './ColumnEditor';
 
 export interface Person {
@@ -43,7 +43,8 @@ interface Props {
   /** Change the layout, or a client's columns. */
   onBoard?: (board: ClientBoard) => void;
   onRow?: (id: string, patch: RowPatch) => void;
-  onAdd?: (patch: RowPatch) => void;
+  /** `sameProjectAs`: a row whose project the new item joins (grouped by project). */
+  onAdd?: (patch: RowPatch, sameProjectAs?: string) => void;
   onOpen?: (id: string) => void;
   /** Extra buttons for the toolbar's right-hand end. */
   actions?: ReactNode;
@@ -458,6 +459,8 @@ export default function ClientTable(props: Props) {
   const dropRow = (rowId: string, group: Group, beforeId: string | null) => {
     const row = rows.find((r) => r.id === rowId);
     if (!row || !onRow) return;
+    // Grouped by project, a row can only move within its own project.
+    if (groupBy === GROUP_PROJECT && row.projectTitle !== group.key) return;
     const patch = groupPatch(row, board, group.key);
     if (Object.keys(patch).length) onRow(rowId, patch);
     // While sorted, the sort decides the order: a drop only changes group.
@@ -733,7 +736,10 @@ export default function ClientTable(props: Props) {
                                 createdAt: '',
                               };
                               const last = g.rows.at(-1);
-                              onAdd({ ...groupPatch(draft, board, g.key), boardPosition: last ? last.position + 0.5 : 0 });
+                              onAdd(
+                                { ...groupPatch(draft, board, g.key), boardPosition: last ? last.position + 0.5 : 0 },
+                                groupBy === GROUP_PROJECT && g.key ? last?.id : undefined,
+                              );
                             }}
                           >
                             + Add item
