@@ -32,39 +32,30 @@ export default function StaffClientTable({ client, cards, presenting, onPresent,
   const { options: statuses } = useStatuses();
   const board = saved ?? emptyBoard();
   const tableBoard = useMemo(() => ({ ...board, statuses }), [board, statuses]);
-  const widthKey = `tcard-planner.table.widths.${client.id}`;
-  const [widths, setWidths] = useState<Record<string, number>>(() => {
+  // Widths are saved with the board, so the client sees the same. Widths
+  // from before that, kept on this device, are carried over on first use.
+  const legacyKey = `tcard-planner.table.widths.${client.id}`;
+  const legacy = useMemo(() => {
     try {
-      return JSON.parse(localStorage.getItem(widthKey) ?? '{}') ?? {};
+      return JSON.parse(localStorage.getItem(legacyKey) ?? '{}') ?? {};
     } catch {
       return {};
     }
-  });
-  // Another client's table keeps its own widths.
-  const [widthsFor, setWidthsFor] = useState(client.id);
-  if (widthsFor !== client.id) {
-    setWidthsFor(client.id);
-    try {
-      setWidths(JSON.parse(localStorage.getItem(widthKey) ?? '{}') ?? {});
-    } catch {
-      setWidths({});
-    }
-  }
+  }, [legacyKey]);
+  const widths = useMemo(() => ({ ...legacy, ...(board.widths ?? {}) }), [legacy, board.widths]);
   const setWidth = useCallback(
     (id: string, width: number) => {
-      setWidths((current) => {
-        const next = { ...current };
-        if (width > 0) next[id] = width;
-        else delete next[id];
-        try {
-          localStorage.setItem(widthKey, JSON.stringify(next));
-        } catch {
-          // private mode: widths last until the page is closed
-        }
-        return next;
-      });
+      const next: Record<string, number> = { ...widths };
+      if (width > 0) next[id] = width;
+      else delete next[id];
+      dispatchBoardAction({ type: 'clientBoard', clientId: client.id, board: { ...board, widths: next } });
+      try {
+        localStorage.removeItem(legacyKey);
+      } catch {
+        // private mode
+      }
     },
-    [widthKey],
+    [widths, board, client.id, legacyKey],
   );
   const [pop, setPop] = useState<{ kind: 'share' | 'copy'; anchor: HTMLElement } | null>(null);
 

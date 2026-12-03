@@ -12,6 +12,7 @@ import {
 } from '../types';
 import { formatEstimate } from '../cardText';
 import StaffClientTable from './clientTable/StaffClientTable';
+import { ClientBadge, ClientIconPicker } from './ClientIcon';
 
 const LIST_KEY = 'tcard-planner.clients.listCollapsed';
 const TAB_KEY = 'tcard-planner.clients.tab';
@@ -148,7 +149,10 @@ export default function ClientsView(props: Props) {
                   style={{ '--c': client.colour } as React.CSSProperties}
                   onClick={() => onSelect(client.id)}
                 >
-                  <span className="split-item-title">{client.name}</span>
+                  <span className="split-item-title">
+                    {client.icon && <ClientBadge colour={client.colour} icon={client.icon} size={18} />}
+                    {client.name}
+                  </span>
                   <span className="split-item-meta">
                     {formatMoney(own.value)} · {own.cards} card{own.cards === 1 ? '' : 's'}
                     {own.logged > 0 ? ` · ${formatEstimate(own.logged)} logged` : ''}
@@ -174,12 +178,11 @@ export default function ClientsView(props: Props) {
         ) : (
           <>
             <header className="split-detail-head" inert={locked || undefined}>
-              <input
-                type="color"
-                className="cat-colour"
-                value={active.colour}
-                aria-label={`Colour for ${active.name}`}
-                onChange={(event) => onPatch(active.id, { colour: event.target.value })}
+              <ClientIconPicker
+                name={active.name}
+                colour={active.colour}
+                icon={active.icon}
+                onChange={(patch) => onPatch(active.id, patch)}
               />
               <input
                 className="drawer-title"

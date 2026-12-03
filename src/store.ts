@@ -26,6 +26,7 @@ import {
   defaultCategories,
   defaultUpdateCategories,
   defaultStatuses,
+  isClientIcon,
   DEFAULT_STATUSES,
   DEFAULT_STATUS_ORDER,
   DONE,
@@ -989,6 +990,7 @@ function normaliseClients(input: unknown, order: unknown): Pick<BoardState, 'cli
       id,
       name,
       colour: isHexColour(value.colour) ? value.colour.toLowerCase() : CLIENT_PALETTE[i % CLIENT_PALETTE.length],
+      icon: isClientIcon(value.icon) ? value.icon : null,
     };
     i++;
   }
@@ -1235,6 +1237,17 @@ function normaliseFields(input: unknown): Record<string, FieldValue> {
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
+/** Column widths: whole pixels within the range a heading can be dragged to. */
+export function normaliseWidths(input: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!input || typeof input !== 'object') return out;
+  for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+    const n = Math.round(Number(v));
+    if (k && Number.isFinite(n) && n >= 40 && n <= 1200) out[k] = n;
+  }
+  return out;
+}
+
 function normaliseClientBoards(input: unknown, clients: Record<string, Client>): Record<string, ClientBoard> {
   const out: Record<string, ClientBoard> = {};
   if (!input || typeof input !== 'object') return out;
@@ -1259,6 +1272,8 @@ function normaliseClientBoards(input: unknown, clients: Record<string, Client>):
       columns,
       publicMode: raw.publicMode === 'view' || raw.publicMode === 'edit' ? raw.publicMode : 'off',
       publicToken: typeof raw.publicToken === 'string' && raw.publicToken.length >= 32 ? raw.publicToken : null,
+      widths: normaliseWidths(raw.widths),
+      clientHidden: strings(raw.clientHidden),
     };
   }
   return out;

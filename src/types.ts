@@ -108,6 +108,16 @@ export interface Client {
   name: string;
   /** `#rrggbb`, used for the chip. */
   colour: string;
+  /** An emoji, or a small logo as a data: URL, shown next to the name. */
+  icon?: string | null;
+}
+
+export const CLIENT_ICON_EMOJI_MAX = 16;
+const CLIENT_ICON_IMAGE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+
+/** Whether a value can be a client's icon: a short emoji or a small image. */
+export function isClientIcon(v: unknown): v is string {
+  return typeof v === 'string' && v.length > 0 && (v.length <= CLIENT_ICON_EMOJI_MAX || (v.length <= 200_000 && CLIENT_ICON_IMAGE.test(v)));
 }
 
 export const CLIENT_NAME_MAX = 40;
@@ -608,6 +618,12 @@ export interface ClientBoard {
   publicMode?: PublicMode;
   /** The secret in that link. Replacing it stops the old link working. */
   publicToken?: string | null;
+  /** Column widths in pixels, by column id ('title' for the item column).
+   *  Saved with the board, so the client sees the same widths. */
+  widths?: Record<string, number>;
+  /** Built-in columns kept out of the client's view (their portal, public
+   *  links and "Client view"). Custom columns use their own internal flag. */
+  clientHidden?: string[];
 }
 
 export type PublicMode = 'off' | 'view' | 'edit';

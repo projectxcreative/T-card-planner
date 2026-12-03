@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { LABEL_PALETTE, allColumns, type ColumnDef } from '../../clientTable';
+import { CLIENT_BUILTINS, LABEL_PALETTE, allColumns, clientSees, setClientSees, type ColumnDef } from '../../clientTable';
 import { uid } from '../../store';
 import {
   TABLE_COLUMN_NAME_MAX,
@@ -38,8 +38,18 @@ export default function ColumnEditor({ board, col, onBoard, onDone }: Props) {
         <h4 className="ct-pop-title">{col.name}</h4>
         <p className="ct-note">
           A built-in column, filled from the card itself.
-          {col.internal ? ' Internal: your client never sees it.' : ''}
+          {CLIENT_BUILTINS.includes(col.id) ? '' : ' Your client never sees it.'}
         </p>
+        {CLIENT_BUILTINS.includes(col.id) && (
+          <label className="ct-check-row">
+            <input
+              type="checkbox"
+              checked={clientSees(board, col)}
+              onChange={(e) => onBoard({ ...board, ...setClientSees(board, col, e.target.checked) })}
+            />
+            Client can see this column
+          </label>
+        )}
         <button
           type="button"
           className="ghost"
@@ -169,8 +179,8 @@ export default function ColumnEditor({ board, col, onBoard, onDone }: Props) {
       )}
 
       <label className="ct-check-row">
-        <input type="checkbox" checked={internal} onChange={(e) => setInternal(e.target.checked)} />
-        Internal (your client never sees it)
+        <input type="checkbox" checked={!internal} onChange={(e) => setInternal(!e.target.checked)} />
+        Client can see this column
       </label>
 
       <div className="ct-editor-actions">

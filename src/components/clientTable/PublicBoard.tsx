@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '../../backend/supabase';
 import { emptyBoard, type RowPatch, type TableRow } from '../../clientTable';
 import type { ClientBoard, FieldValue, LabelOption, Status, TableColumn } from '../../types';
-import ClientTable from './ClientTable';
+import ClientTable, { useViewerWidths } from './ClientTable';
+import { ClientBadge } from '../ClientIcon';
 
 /** Where a public link points: /share/<token>. */
 export const SHARE_PREFIX = '/share/';
@@ -21,7 +22,7 @@ export function newShareToken(): string {
 
 interface Loaded {
   mode: 'view' | 'edit';
-  client: { id: string; name: string; colour: string };
+  client: { id: string; name: string; colour: string; icon?: string | null };
   board: ClientBoard;
   statuses: LabelOption[];
   rows: TableRow[];
@@ -37,7 +38,7 @@ async function load(token: string): Promise<Loaded | null> {
   const d = data as {
     mode: 'view' | 'edit';
     client: Loaded['client'];
-    board: { group_by: string; column_order: string[]; hidden: string[] };
+    board: { group_by: string; column_order: string[]; hidden: string[]; column_widths?: Record<string, number>; client_hidden?: string[] };
     statuses?: LabelOption[];
     columns: { id: string; name: string; type: TableColumn['type']; options: TableColumn['options'] }[];
     cards: { id: string; title: string; status: Status; due_date: string | null; project_title: string | null; board_position: number; updated_at: string }[];
@@ -57,6 +58,8 @@ async function load(token: string): Promise<Loaded | null> {
       groupBy: d.board.group_by,
       order: Array.isArray(d.board.column_order) ? d.board.column_order : [],
       hidden: Array.isArray(d.board.hidden) ? d.board.hidden : [],
+      widths: d.board.column_widths && typeof d.board.column_widths === 'object' ? d.board.column_widths : {},
+      clientHidden: Array.isArray(d.board.client_hidden) ? d.board.client_hidden : [],
       columns: d.columns.map((c) => ({ ...c, options: Array.isArray(c.options) ? c.options : [], internal: false })),
     },
     statuses: Array.isArray(d.statuses) ? d.statuses : [],
@@ -83,6 +86,7 @@ export default function PublicBoard({ token }: { token: string }) {
   const [failed, setFailed] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [groupBy, setGroupBy] = useState<string | null>(null);
+  const [widths, setWidth] = useViewerWidths(`tcard-planner.share.widths.${token.slice(0, 12)}`, data?.board.widths);
 
   const refresh = useCallback(async () => {
     try {
@@ -157,7 +161,7 @@ export default function PublicBoard({ token }: { token: string }) {
         ) : (
           <div className="portal-card">
             <div className="portal-head">
-              <span className="portal-swatch" style={{ background: data.client.colour }} />
+              <ClientBadge colour={data.client.colour} icon={data.client.icon} size={30} />
               <h1>{data.client.name}</h1>
             </div>
             {problem && (
@@ -171,6 +175,8 @@ export default function PublicBoard({ token }: { token: string }) {
               rows={data.rows}
               board={{ ...data.board, ...(groupBy ? { groupBy } : {}), statuses: data.statuses }}
               sortKey={`tcard-planner.share.sort.${token.slice(0, 12)}`}
+              widths={widths}
+              onWidth={setWidth}
               onBoard={(b) => setGroupBy(b.groupBy)}
               onRow={data.mode === 'edit' ? (id, patch) => void change(id, patch) : undefined}
             />

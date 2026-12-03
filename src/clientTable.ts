@@ -196,9 +196,31 @@ export function allColumns(board: TableBoard, portal = false): ColumnDef[] {
 /** What the viewer sees: hidden columns dropped, and internal ones too while
  *  presenting. */
 export function shownColumns(board: TableBoard, opts: { presenting?: boolean; portal?: boolean } = {}): ColumnDef[] {
+  const clientView = opts.presenting || opts.portal;
   return allColumns(board, opts.portal).filter(
-    (c) => !board.hidden.includes(c.id) && !(opts.presenting && c.internal),
+    (c) => !board.hidden.includes(c.id) && !(clientView && !clientSees(board, c)),
   );
+}
+
+/** Built-in columns a client can be shown at all. */
+export const CLIENT_BUILTINS = PORTAL_BUILTINS;
+
+/** Whether the client sees a column: custom ones unless internal, built-in
+ *  ones that a client may see unless staff have hidden them from the client. */
+export function clientSees(board: ClientBoard, col: ColumnDef): boolean {
+  if (col.internal) return false;
+  if (col.builtin) return CLIENT_BUILTINS.includes(col.id) && !(board.clientHidden ?? []).includes(col.id);
+  return true;
+}
+
+/** The change that shows a column to the client, or keeps it from them. */
+export function setClientSees(board: ClientBoard, col: ColumnDef, sees: boolean): Partial<ClientBoard> {
+  if (col.builtin) {
+    if (!CLIENT_BUILTINS.includes(col.id)) return {};
+    const rest = (board.clientHidden ?? []).filter((id) => id !== col.id);
+    return { clientHidden: sees ? rest : [...rest, col.id] };
+  }
+  return { columns: board.columns.map((c) => (c.id === col.id ? { ...c, internal: !sees } : c)) };
 }
 
 /** The ways a table can be grouped: [id, label]. */

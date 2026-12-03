@@ -423,4 +423,56 @@ end;
 $$;
 update public.client_boards set public_mode = 'off' where client_id = 'acme';
 
+/* ---------- layout the client sees: widths and hidden built-in columns ---------- */
+
+update public.clients set icon = '☕' where id = 'acme';
+update public.client_boards set column_widths = '{"title": 320, "due": 120}', client_hidden = '["project"]',
+  public_mode = 'view' where client_id = 'acme';
+
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+do $$
+begin
+  assert (select column_widths ->> 'title' from public.portal_client_boards where client_id = 'acme') = '320', 'a client reads the widths';
+  assert (select client_hidden from public.portal_client_boards where client_id = 'acme') = '["project"]', 'and the hidden built-in columns';
+  assert (select icon from public.portal_clients where id = 'acme') = '☕', 'and their icon';
+end;
+$$;
+do $$
+begin
+  update public.client_boards set client_hidden = '[]';
+end;
+$$;
+reset role;
+do $$
+begin
+  assert (select client_hidden from public.client_boards where client_id = 'acme') = '["project"]', 'a client cannot change the layout';
+end;
+$$;
+rollback;
+
+begin;
+set local role anon;
+do $$
+declare j jsonb;
+begin
+  j := public.public_board('acme-public-token-0123456789abcdef0123456789');
+  assert j -> 'board' -> 'column_widths' ->> 'due' = '120', 'a public link carries the widths';
+  assert j -> 'board' -> 'client_hidden' = '["project"]', 'and the hidden built-in columns';
+  assert j -> 'client' ->> 'icon' = '☕', 'and the icon';
+end;
+$$;
+rollback;
+update public.client_boards set public_mode = 'off' where client_id = 'acme';
+do $$
+begin
+  begin
+    update public.clients set icon = 'javascript:alert(1) and a very long string' where id = 'acme';
+    raise exception 'a bad icon was stored';
+  exception when check_violation then null;
+  end;
+end;
+$$;
+
 \echo 'All access tests passed.'

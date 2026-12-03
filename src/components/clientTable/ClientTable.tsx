@@ -2,12 +2,14 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNod
 import { createPortal } from 'react-dom';
 import {
   allColumns,
+  clientSees,
   effectiveGroupBy,
   groupChoices,
   groupPatch,
   groupRows,
   renumber,
   nextSort,
+  setClientSees,
   shownColumns,
   sortBy,
   sortRows,
@@ -61,6 +63,42 @@ function loadSort(key?: string): TableSort | null {
   } catch {
     return null;
   }
+}
+
+/* ---------- widths a client sets for themselves ---------- */
+
+/** The board's widths, with any the viewer has dragged on this device on
+ *  top. A client's own changes stay on their device and change nothing for
+ *  anyone else. */
+export function useViewerWidths(key: string | null, boardWidths: Record<string, number> | undefined) {
+  const read = (k: string | null): Record<string, number> => {
+    if (!k) return {};
+    try {
+      return JSON.parse(localStorage.getItem(k) ?? '{}') ?? {};
+    } catch {
+      return {};
+    }
+  };
+  const [mine, setMine] = useState<Record<string, number>>(() => read(key));
+  const [mineFor, setMineFor] = useState(key);
+  if (mineFor !== key) {
+    setMineFor(key);
+    setMine(read(key));
+  }
+  const widths = useMemo(() => ({ ...(boardWidths ?? {}), ...mine }), [boardWidths, mine]);
+  const setWidth = (id: string, width: number) => {
+    const next = { ...mine };
+    if (width > 0) next[id] = width;
+    else delete next[id];
+    setMine(next);
+    if (!key) return;
+    try {
+      localStorage.setItem(key, JSON.stringify(next));
+    } catch {
+      // private mode: the widths last until the page is closed
+    }
+  };
+  return [widths, setWidth] as const;
 }
 
 /* ---------- a small floating panel ---------- */
@@ -571,8 +609,8 @@ export default function ClientTable(props: Props) {
                         >
                           <span className="ct-head-inner">
                             {sortHead(c.id, c.name)}
-                            {c.internal && !presenting && (
-                              <span className="ct-internal-icon" title="Internal: your client never sees this column" aria-label="internal">
+                            {!clientSees(board, c) && !presenting && !portal && (
+                              <span className="ct-internal-icon" title="Your client doesn't see this column" aria-label="internal">
                                 <svg viewBox="0 0 16 16" width="11" height="11" aria-hidden>
                                   <path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2M3.5 7h9v7h-9z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
                                 </svg>
@@ -775,21 +813,51 @@ export default function ClientTable(props: Props) {
       )}
 
       {pop?.kind === 'columns' && onBoard && (
-        <Popover anchor={pop.anchor} onClose={() => setPop(null)} width={260}>
-          <h4 className="ct-pop-title">Show columns</h4>
-          {allColumns(board).map((c) => (
-            <label key={c.id} className="ct-check-row">
-              <input
-                type="checkbox"
-                checked={!board.hidden.includes(c.id)}
-                onChange={(e) =>
-                  setBoard({ hidden: e.target.checked ? board.hidden.filter((x) => x !== c.id) : [...board.hidden, c.id] })
-                }
-              />
-              {c.name}
-              {c.internal && <span className="ct-internal">internal</span>}
-            </label>
-          ))}
+        <Popover anchor={pop.anchor} onClose={() => setPop(null)} width={300}>
+          <h4 className="ct-pop-title">Columns</h4>
+          <p className="ct-note">
+            <strong>Show</strong> is for everyone. <strong>Client sees</strong> controls what your client gets on their board,
+            public link and in Client view.
+          </p>
+          <table className="ct-cols">
+            <thead>
+              <tr>
+                <th>Column</th>
+                <th>Show</th>
+                <th>Client sees</th>
+              </tr>
+            </thead>
+            <tbody>
+              {allColumns(board).map((c) => {
+                const fixed = c.builtin && !['status', 'due', 'project'].includes(c.id);
+                return (
+                  <tr key={c.id}>
+                    <td>{c.name}</td>
+                    <td>
+                      <input
+                        type="checkbox"
+                        aria-label={`Show ${c.name}`}
+                        checked={!board.hidden.includes(c.id)}
+                        onChange={(e) =>
+                          setBoard({ hidden: e.target.checked ? board.hidden.filter((x) => x !== c.id) : [...board.hidden, c.id] })
+                        }
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="checkbox"
+                        aria-label={`Client sees ${c.name}`}
+                        title={fixed ? 'Always kept from your client' : undefined}
+                        disabled={fixed}
+                        checked={clientSees(board, c)}
+                        onChange={(e) => setBoard(setClientSees(board, c, e.target.checked))}
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </Popover>
       )}
     </div>
