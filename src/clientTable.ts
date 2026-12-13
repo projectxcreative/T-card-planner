@@ -30,6 +30,9 @@ export interface TableRow {
   assigneeId: string | null;
   estimate: number;
   projectTitle: string;
+  /** The card's project, where the viewer knows it (staff). A client's view
+   *  only has the title, and groups by that. */
+  projectId?: string | null;
   clientVisible: boolean;
   /** Whether this client owns the card, and so whether sharing it with them
    *  means anything. */
@@ -40,7 +43,7 @@ export interface TableRow {
 }
 
 export type RowPatch = Partial<
-  Pick<Card, 'title' | 'status' | 'dueDate' | 'assigneeId' | 'estimate' | 'clientVisible' | 'fields' | 'boardPosition'>
+  Pick<Card, 'title' | 'status' | 'dueDate' | 'assigneeId' | 'estimate' | 'clientVisible' | 'fields' | 'boardPosition' | 'projectId'>
 >;
 
 /** The built-in four, for a table drawn before the board's own list is known. */
@@ -224,19 +227,85 @@ export function setClientSees(board: ClientBoard, col: ColumnDef, sees: boolean)
   return { columns: board.columns.map((c) => (c.id === col.id ? { ...c, internal: !sees } : c)) };
 }
 
-/** The ways a table can be grouped: [id, label]. */
+/** The ways the rows inside each project can be grouped: [id, label].
+ *  Projects themselves are the table's sections (see projectSections), so
+ *  "Project" is not one of them. */
 export function groupChoices(board: TableBoard, portal = false): [string, string][] {
   const labels = allColumns(board, portal)
     .filter((c) => !c.builtin && c.type === 'label')
     .map((c): [string, string] => [c.id, c.name]);
-  // A client can group by project only if they can see the project column.
-  const project = allColumns(board, portal).find((c) => c.id === GROUP_PROJECT);
-  const byProject: [string, string][] = project && (!portal || clientSees(board, project)) ? [[GROUP_PROJECT, 'Project']] : [];
-  return [...labels, [GROUP_MONTH, 'Month'], [GROUP_STATUS, 'Status'], ...byProject, [GROUP_NONE, 'None']];
+  return [...labels, [GROUP_MONTH, 'Month'], [GROUP_STATUS, 'Status'], [GROUP_NONE, 'None']];
 }
 
 export function effectiveGroupBy(board: TableBoard, portal = false): string {
+  // Boards saved as "group by project" from before projects became the
+  // sections: inside a project, that means no further grouping.
+  if (board.groupBy === GROUP_PROJECT) return GROUP_NONE;
   return groupChoices(board, portal).some(([id]) => id === board.groupBy) ? board.groupBy : GROUP_STATUS;
+}
+
+/** Whether the table is split into project sections for this viewer. Staff
+ *  always see them; a client only if they may see the Project column. */
+export function showsProjects(board: TableBoard, opts: { presenting?: boolean; portal?: boolean } = {}): boolean {
+  if (!opts.presenting && !opts.portal) return true;
+  const project = allColumns(board, opts.portal).find((c) => c.id === 'project');
+  return !!project && clientSees(board, project);
+}
+
+/** How a row's project is told apart: its id where known, else its title. */
+export const projectKey = (r: Pick<TableRow, 'projectId' | 'projectTitle'>) =>
+  r.projectId ? r.projectId : r.projectTitle ? `title:${r.projectTitle}` : '';
+
+/** One project in the table, with its rows grouped inside it. */
+export interface ProjectSection {
+  /** '' for cards with no project; '*' when the table isn't split by project. */
+  key: string;
+  name: string;
+  colour: string;
+  /** The project new rows in this section join (null for "No project"). */
+  projectId: string | null;
+  rows: TableRow[];
+  groups: Group[];
+}
+
+/**
+ * The table's top level, Client > Project > Task: one section per project,
+ * A to Z, "No project" last, each holding its rows grouped by the board's
+ * group-by. `projects` adds the client's projects that have no rows yet, so
+ * there is somewhere to add the first task (staff only).
+ */
+export function projectSections(
+  rows: TableRow[],
+  board: TableBoard,
+  opts: { portal?: boolean; presenting?: boolean; projects?: { id: string; title: string }[] } = {},
+): ProjectSection[] {
+  if (!showsProjects(board, opts)) {
+    return [{ key: '*', name: '', colour: '#64748b', projectId: null, rows, groups: groupRows(rows, board, opts.portal) }];
+  }
+  const found = new Map<string, { name: string; projectId: string | null }>();
+  for (const p of opts.projects ?? []) found.set(p.id, { name: p.title, projectId: p.id });
+  for (const r of rows) {
+    const key = projectKey(r);
+    if (!found.has(key)) found.set(key, { name: r.projectTitle, projectId: r.projectId ?? null });
+  }
+  const keys = [...found.keys()].sort((a, b) =>
+    !a ? 1 : !b ? -1 : found.get(a)!.name.localeCompare(found.get(b)!.name, undefined, { numeric: true, sensitivity: 'base' }),
+  );
+  let i = 0;
+  return keys.map((key) => {
+    const mine = rows.filter((r) => projectKey(r) === key);
+    const { name, projectId } = found.get(key)!;
+    return {
+      key,
+      name: key ? name || 'Untitled project' : 'No project',
+      colour: key ? MONTH_COLOURS[i++ % MONTH_COLOURS.length] : '#8b98a9',
+      projectId,
+      rows: mine,
+      // Inside a project, only the groups that have something in them: six
+      // empty statuses under every project would bury the work.
+      groups: groupRows(mine, board, opts.portal).filter((g) => g.rows.length > 0),
+    };
+  });
 }
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -269,18 +338,6 @@ export function groupRows(rows: TableRow[], board: TableBoard, portal = false): 
       rows: sorted.filter((r) => monthKey(r.dueDate) === key),
     }));
   }
-  if (by === GROUP_PROJECT) {
-    // A to Z by project name, cards with no project last.
-    const names = [...new Set(sorted.map((r) => r.projectTitle))].sort((a, b) =>
-      !a ? 1 : !b ? -1 : a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }),
-    );
-    return names.map((name, i) => ({
-      key: name,
-      name: name || 'No project',
-      colour: name ? MONTH_COLOURS[i % MONTH_COLOURS.length] : '#8b98a9',
-      rows: sorted.filter((r) => r.projectTitle === name),
-    }));
-  }
   const col = allColumns(board, portal).find((c) => c.id === by)!;
   const groups: Group[] = col.options.map((o) => ({
     key: o.id,
@@ -301,8 +358,7 @@ export function groupRows(rows: TableRow[], board: TableBoard, portal = false): 
 /** The change that moves a row into a group. */
 export function groupPatch(row: TableRow, board: TableBoard, key: string): RowPatch {
   const by = effectiveGroupBy(board);
-  // A card's project is changed on the card, not by dragging between groups.
-  if (by === GROUP_NONE || by === GROUP_PROJECT) return {};
+  if (by === GROUP_NONE) return {};
   if (by === GROUP_MONTH) {
     if (!key) return { dueDate: null };
     if (monthKey(row.dueDate) === key) return {};

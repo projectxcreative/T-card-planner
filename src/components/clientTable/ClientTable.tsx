@@ -6,7 +6,9 @@ import {
   effectiveGroupBy,
   groupChoices,
   groupPatch,
-  groupRows,
+  projectKey,
+  projectSections,
+  showsProjects,
   renumber,
   nextSort,
   setClientSees,
@@ -15,12 +17,13 @@ import {
   sortRows,
   type ColumnDef,
   type Group,
+  type ProjectSection,
   type RowPatch,
   type TableBoard,
   type TableRow,
   type TableSort,
 } from '../../clientTable';
-import { GROUP_PROJECT, type ClientBoard, type FieldValue } from '../../types';
+import { GROUP_NONE, type ClientBoard, type FieldValue } from '../../types';
 import ColumnEditor from './ColumnEditor';
 
 export interface Person {
@@ -43,8 +46,12 @@ interface Props {
   /** Change the layout, or a client's columns. */
   onBoard?: (board: ClientBoard) => void;
   onRow?: (id: string, patch: RowPatch) => void;
-  /** `sameProjectAs`: a row whose project the new item joins (grouped by project). */
-  onAdd?: (patch: RowPatch, sameProjectAs?: string) => void;
+  /** `projectId`: the project the new item goes in (null: none). */
+  onAdd?: (patch: RowPatch, projectId: string | null) => void;
+  /** The client's projects, so ones with no items yet still get a section. */
+  projects?: { id: string; title: string }[];
+  /** Start a new project for this client. */
+  onAddProject?: (title: string) => void;
   onOpen?: (id: string) => void;
   /** Extra buttons for the toolbar's right-hand end. */
   actions?: ReactNode;
@@ -333,8 +340,34 @@ const COLUMN_WIDTHS: Record<ColumnDef['type'], number> = {
   link: 200,
 };
 
+/** "+ New project": a name, then Enter. */
+function NewProject({ onAdd }: { onAdd: (title: string) => void }) {
+  const [name, setName] = useState('');
+  const add = () => {
+    const title = name.trim();
+    if (title) onAdd(title);
+    setName('');
+  };
+  return (
+    <div className="ct-new-project">
+      <input
+        className="ct-input"
+        value={name}
+        placeholder="+ New project, then Enter"
+        aria-label="New project"
+        maxLength={120}
+        onChange={(e) => setName(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') add();
+          if (e.key === 'Escape') setName('');
+        }}
+      />
+    </div>
+  );
+}
+
 export default function ClientTable(props: Props) {
-  const { rows, board, portal = false, presenting = false, readOnly = false, people = [], onBoard, onRow, onAdd, onOpen, actions, widths = {}, onWidth, sortKey } = props;
+  const { rows, board, portal = false, presenting = false, readOnly = false, people = [], onBoard, onRow, onAdd, onOpen, actions, widths = {}, onWidth, sortKey, projects = [], onAddProject } = props;
   /** This viewer's own sort: never saved to the board, so it changes nothing
    *  for anyone else. */
   const [sort, setSortState] = useState<TableSort | null>(() => loadSort(sortKey));
@@ -411,13 +444,24 @@ export default function ClientTable(props: Props) {
     () => (presenting || portal ? rows.filter((r) => portal || (r.shareable && r.clientVisible)) : rows),
     [rows, presenting, portal],
   );
-  const cols = shownColumns(board, { presenting, portal });
+  const clientView = portal || presenting;
+  let sections = projectSections(visibleRows, board, { portal, presenting, projects: clientView ? [] : projects }).filter(
+    (sec) => sec.rows.length > 0 || !clientView,
+  );
+  // Staff with nothing at all still get somewhere to add the first item.
+  if (sections.length === 0 && !clientView) {
+    sections = [{ key: '', name: 'No project', colour: '#8b98a9', projectId: null, rows: [], groups: [] }];
+  }
+  /** Split into project sections (Client > Project > Task). */
+  const split = sections.some((sec) => sec.key !== '*');
+  // Inside project sections the Project column would only repeat the heading.
+  const cols = shownColumns(board, { presenting, portal }).filter((c) => !(split && c.id === 'project'));
   const names = Object.fromEntries(people.map((p) => [p.id, p.name]));
   // A sort on a column that's no longer shown is ignored, not lost.
   const activeSort = sort && (sort.id === 'title' || cols.some((c) => c.id === sort.id)) ? sort : null;
-  const groups = groupRows(visibleRows, board, portal)
-    .filter((g) => g.rows.length > 0 || !(portal || presenting))
-    .map((g) => (activeSort ? { ...g, rows: sortBy(g.rows, activeSort, cols, names) } : g));
+  if (activeSort) {
+    sections = sections.map((sec) => ({ ...sec, groups: sec.groups.map((g) => ({ ...g, rows: sortBy(g.rows, activeSort, cols, names) })) }));
+  }
   const groupBy = effectiveGroupBy(board, portal);
   const statusShown = cols.some((c) => c.id === 'status');
   const statusCol = cols.find((c) => c.id === 'status');
@@ -456,12 +500,16 @@ export default function ClientTable(props: Props) {
     setBoard({ order });
   };
 
-  const dropRow = (rowId: string, group: Group, beforeId: string | null) => {
+  const dropRow = (rowId: string, group: Group, beforeId: string | null, sec: ProjectSection) => {
     const row = rows.find((r) => r.id === rowId);
     if (!row || !onRow) return;
-    // Grouped by project, a row can only move within its own project.
-    if (groupBy === GROUP_PROJECT && row.projectTitle !== group.key) return;
-    const patch = groupPatch(row, board, group.key);
+    const patch: RowPatch = groupPatch(row, board, group.key);
+    // Dropped in another project: the card moves to that project.
+    if (split && projectKey(row) !== sec.key) {
+      // A project known only by its title can't be moved into.
+      if (sec.key && !sec.projectId) return;
+      patch.projectId = sec.projectId;
+    }
     if (Object.keys(patch).length) onRow(rowId, patch);
     // While sorted, the sort decides the order: a drop only changes group.
     if (activeSort) return;
@@ -480,10 +528,269 @@ export default function ClientTable(props: Props) {
   const total = (g: Group, col: ColumnDef) =>
     g.rows.reduce((sum, r) => sum + (Number(col.get(r)) || 0), 0);
 
+  const toggle = (id: string) =>
+    setShut((s) => {
+      const next = new Set(s);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  /** One group's table. `sub`: a group inside a project section. `headed`:
+   *  whether it gets its own heading (not when it's a project's only list). */
+  const renderGroup = (g: Group, sec: ProjectSection, sub: boolean, headed: boolean) => {
+    const id = `${sec.key}/${g.key}`;
+    const closed = headed && shut.has(id);
+    return (
+      <section
+        key={id}
+        className={`ct-group${sub ? ' is-sub' : ''}${closed ? ' is-shut' : ''}${drag?.kind === 'row' && over === `g:${id}` ? ' is-target' : ''}`}
+        style={{ '--g': g.colour } as CSSProperties}
+        onDragOver={(e) => {
+          if (drag?.kind !== 'row') return;
+          e.preventDefault();
+          if (!(e.target as HTMLElement).closest('tr.ct-row')) setOver(`g:${id}`);
+        }}
+        onDrop={(e) => {
+          if (drag?.kind !== 'row') return;
+          e.preventDefault();
+          const tr = (e.target as HTMLElement).closest('tr.ct-row') as HTMLElement | null;
+          dropRow(drag.id, g, tr?.dataset.row ?? null, sec);
+          setDrag(null);
+          setOver(null);
+        }}
+      >
+        {headed && (
+          <button
+            type="button"
+            className="ct-group-head"
+            aria-expanded={!closed}
+            onClick={() => toggle(id)}
+          >
+            <span className="ct-caret" aria-hidden>
+              ▾
+            </span>
+            {g.name}
+            <small>
+              {g.rows.length} item{g.rows.length === 1 ? '' : 's'}
+            </small>
+          </button>
+        )}
+        {!closed && (
+          <table className="ct-table" style={{ width: tableWidth }}>
+            <colgroup>
+              <col style={{ width: 26 }} />
+              <col style={{ width: widthOf('title', TITLE_WIDTH) }} />
+              {cols.map((c) => (
+                <col key={c.id} style={{ width: widthOf(c.id, COLUMN_WIDTHS[c.type]) }} />
+              ))}
+              {editable && !presenting && <col style={{ width: 44 }} />}
+            </colgroup>
+            <thead>
+              <tr>
+                <th className="ct-grip-col" aria-hidden />
+                <th className="ct-title-col" aria-sort={activeSort?.id === 'title' ? (activeSort.dir === 1 ? 'ascending' : 'descending') : undefined}>
+                  {sortHead('title', 'Item')}
+                  {handle('title', widthOf('title', TITLE_WIDTH))}
+                </th>
+                {cols.map((c) => (
+                  <th
+                    key={c.id}
+                    className={`ct-head is-${c.type}${drag?.kind === 'col' && over === `c:${c.id}` ? ' is-target' : ''}`}
+                    aria-sort={activeSort?.id === c.id ? (activeSort.dir === 1 ? 'ascending' : 'descending') : undefined}
+                    draggable={editable && !presenting}
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData('text/plain', c.id);
+                      e.dataTransfer.effectAllowed = 'move';
+                      setDrag({ kind: 'col', id: c.id });
+                    }}
+                    onDragOver={(e) => {
+                      if (drag?.kind !== 'col') return;
+                      e.preventDefault();
+                      setOver(`c:${c.id}`);
+                    }}
+                    onDrop={(e) => {
+                      if (drag?.kind !== 'col') return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      moveColumn(drag.id, c.id);
+                      setDrag(null);
+                      setOver(null);
+                    }}
+                    onDragEnd={() => {
+                      setDrag(null);
+                      setOver(null);
+                    }}
+                  >
+                    <span className="ct-head-inner">
+                      {sortHead(c.id, c.name)}
+                      {!clientSees(board, c) && !presenting && !portal && (
+                        <span className="ct-internal-icon" title="Your client doesn't see this column" aria-label="internal">
+                          <svg viewBox="0 0 16 16" width="11" height="11" aria-hidden>
+                            <path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2M3.5 7h9v7h-9z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+                          </svg>
+                        </span>
+                      )}
+                      {editable && !presenting && (
+                        <button
+                          type="button"
+                          className="ct-head-edit"
+                          title={`Edit the ${c.name} column`}
+                          aria-label={`Edit the ${c.name} column`}
+                          onClick={(e) => setPop({ kind: 'column', anchor: e.currentTarget, col: c })}
+                        >
+                          ⋯
+                        </button>
+                      )}
+                    </span>
+                    {handle(c.id, widthOf(c.id, COLUMN_WIDTHS[c.type]))}
+                  </th>
+                ))}
+                {editable && !presenting && (
+                  <th className="ct-add-col">
+                    <button
+                      type="button"
+                      className="ct-add-btn"
+                      title="Add a column"
+                      aria-label="Add a column"
+                      onClick={(e) => setPop({ kind: 'column', anchor: e.currentTarget, col: null })}
+                    >
+                      +
+                    </button>
+                  </th>
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {g.rows.map((r) => (
+                <tr
+                  key={r.id}
+                  data-row={r.id}
+                  className={`ct-row${drag?.id === r.id ? ' is-dragging' : ''}${drag?.kind === 'row' && over === `r:${r.id}` ? ' is-target' : ''}`}
+                  onDragOver={(e) => {
+                    if (drag?.kind !== 'row') return;
+                    e.preventDefault();
+                    setOver(`r:${r.id}`);
+                  }}
+                >
+                  <td
+                    className="ct-grip"
+                    draggable={editable}
+                    title={editable ? (activeSort ? 'Drag to another group (the sort sets the order)' : 'Drag to move') : undefined}
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData('text/plain', r.id);
+                      e.dataTransfer.effectAllowed = 'move';
+                      const tr = (e.currentTarget as HTMLElement).parentElement;
+                      if (tr) e.dataTransfer.setDragImage(tr, 20, 18);
+                      setDrag({ kind: 'row', id: r.id });
+                    }}
+                    onDragEnd={() => {
+                      setDrag(null);
+                      setOver(null);
+                    }}
+                  >
+                    {editable ? '⠿' : ''}
+                  </td>
+                  <td className="ct-cell ct-title">
+                    <div className="ct-title-wrap">
+                      {editable ? (
+                        <Draft
+                          className="ct-input ct-title-input"
+                          value={r.title}
+                          label="Item"
+                          placeholder="Untitled"
+                          onCommit={(v) => onRow?.(r.id, { title: v })}
+                        />
+                      ) : (
+                        <span>{r.title || 'Untitled'}</span>
+                      )}
+                      {onOpen && !portal && (
+                        <button type="button" className="ct-open" onClick={() => onOpen(r.id)} title="Open the card" aria-label={`Open ${r.title}`}>
+                          Open
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                  {cols.map((c) => (
+                    <Cell
+                      key={c.id}
+                      col={c}
+                      row={r}
+                      editable={cellsEditable}
+                      people={people}
+                      onSet={(v) => c.set && onRow?.(r.id, c.set(r, v))}
+                      onPick={(anchor) => setPop({ kind: 'pick', anchor, col: c, row: r })}
+                    />
+                  ))}
+                  {editable && !presenting && <td className="ct-add-col" />}
+                </tr>
+              ))}
+              <tr className="ct-foot">
+                <td className="ct-grip" />
+                <td className="ct-cell">
+                  {editable && !presenting && onAdd && (
+                    <button
+                      type="button"
+                      className="ct-add-row"
+                      onClick={() => {
+                        const draft: TableRow = {
+                          id: '',
+                          title: '',
+                          status: 'todo',
+                          dueDate: null,
+                          assigneeId: null,
+                          estimate: 0,
+                          projectTitle: '',
+                          clientVisible: false,
+                          shareable: true,
+                          fields: {},
+                          position: 0,
+                          createdAt: '',
+                        };
+                        const last = g.rows.at(-1);
+                        onAdd(
+                          { ...groupPatch(draft, board, g.key), boardPosition: last ? last.position + 0.5 : 0 },
+                          sec.projectId,
+                        );
+                      }}
+                    >
+                      + Add item
+                    </button>
+                  )}
+                </td>
+                {cols.map((c) => (
+                  <td key={c.id} className="ct-cell">
+                    {c.id === 'status' && statusShown && g.rows.length > 0 && (
+                      <div className="ct-dist" aria-label="Status mix">
+                        {(statusCol?.options ?? []).map((s) => {
+                          const n = g.rows.filter((r) => r.status === s.id).length;
+                          return n ? (
+                            <span key={s.id} title={`${s.label}: ${n}`} style={{ width: `${(n / g.rows.length) * 100}%`, background: s.colour }} />
+                          ) : null;
+                        })}
+                      </div>
+                    )}
+                    {c.type === 'number' && g.rows.length > 0 && total(g, c) > 0 && (
+                      <span className="ct-sum">
+                        {Math.round(total(g, c) * 100) / 100}
+                        {c.unit ?? ''}
+                      </span>
+                    )}
+                  </td>
+                ))}
+                {editable && !presenting && <td className="ct-add-col" />}
+              </tr>
+            </tbody>
+          </table>
+        )}
+      </section>
+    );
+  };
+
   return (
     <div className={`ct${presenting ? ' is-presenting' : ''}`}>
       <div className="ct-bar">
-        <span className="ct-bar-label">Group by</span>
+        <span className="ct-bar-label">{showsProjects(board, { portal, presenting }) ? 'In each project, group by' : 'Group by'}</span>
         <div className="ct-seg" role="group" aria-label="Group by">
           {groupChoices(board, portal).map(([id, name]) => (
             <button
@@ -522,258 +829,33 @@ export default function ClientTable(props: Props) {
       )}
 
       <div className="ct-scroll">
-        {groups.map((g) => {
-          const closed = shut.has(g.key);
+        {sections.map((sec) => {
+          if (!split) return sec.groups.map((g) => renderGroup(g, sec, false, true));
+          const id = `p:${sec.key}`;
+          const closed = shut.has(id);
+          // A project with nothing in it (or no grouping inside) is one plain list.
+          const only = sec.groups.length === 0 || (groupBy === GROUP_NONE && sec.groups.length === 1);
+          const groups: Group[] = sec.groups.length ? sec.groups : [{ key: groupBy === GROUP_NONE ? '*' : '', name: '', colour: sec.colour, rows: [] }];
           return (
-            <section
-              key={g.key}
-              className={`ct-group${closed ? ' is-shut' : ''}${drag?.kind === 'row' && over === `g:${g.key}` ? ' is-target' : ''}`}
-              style={{ '--g': g.colour } as CSSProperties}
-              onDragOver={(e) => {
-                if (drag?.kind !== 'row') return;
-                e.preventDefault();
-                if (!(e.target as HTMLElement).closest('tr.ct-row')) setOver(`g:${g.key}`);
-              }}
-              onDrop={(e) => {
-                if (drag?.kind !== 'row') return;
-                e.preventDefault();
-                const tr = (e.target as HTMLElement).closest('tr.ct-row') as HTMLElement | null;
-                dropRow(drag.id, g, tr?.dataset.row ?? null);
-                setDrag(null);
-                setOver(null);
-              }}
-            >
-              <button
-                type="button"
-                className="ct-group-head"
-                aria-expanded={!closed}
-                onClick={() =>
-                  setShut((s) => {
-                    const next = new Set(s);
-                    if (next.has(g.key)) next.delete(g.key);
-                    else next.add(g.key);
-                    return next;
-                  })
-                }
-              >
+            <section key={id} className={`ct-project${closed ? ' is-shut' : ''}`} style={{ '--g': sec.colour } as CSSProperties}>
+              <button type="button" className="ct-project-head" aria-expanded={!closed} onClick={() => toggle(id)}>
                 <span className="ct-caret" aria-hidden>
                   ▾
                 </span>
-                {g.name}
+                {sec.name}
                 <small>
-                  {g.rows.length} item{g.rows.length === 1 ? '' : 's'}
+                  {sec.rows.length} item{sec.rows.length === 1 ? '' : 's'}
                 </small>
               </button>
               {!closed && (
-                <table className="ct-table" style={{ width: tableWidth }}>
-                  <colgroup>
-                    <col style={{ width: 26 }} />
-                    <col style={{ width: widthOf('title', TITLE_WIDTH) }} />
-                    {cols.map((c) => (
-                      <col key={c.id} style={{ width: widthOf(c.id, COLUMN_WIDTHS[c.type]) }} />
-                    ))}
-                    {editable && !presenting && <col style={{ width: 44 }} />}
-                  </colgroup>
-                  <thead>
-                    <tr>
-                      <th className="ct-grip-col" aria-hidden />
-                      <th className="ct-title-col" aria-sort={activeSort?.id === 'title' ? (activeSort.dir === 1 ? 'ascending' : 'descending') : undefined}>
-                        {sortHead('title', 'Item')}
-                        {handle('title', widthOf('title', TITLE_WIDTH))}
-                      </th>
-                      {cols.map((c) => (
-                        <th
-                          key={c.id}
-                          className={`ct-head is-${c.type}${drag?.kind === 'col' && over === `c:${c.id}` ? ' is-target' : ''}`}
-                          aria-sort={activeSort?.id === c.id ? (activeSort.dir === 1 ? 'ascending' : 'descending') : undefined}
-                          draggable={editable && !presenting}
-                          onDragStart={(e) => {
-                            e.dataTransfer.setData('text/plain', c.id);
-                            e.dataTransfer.effectAllowed = 'move';
-                            setDrag({ kind: 'col', id: c.id });
-                          }}
-                          onDragOver={(e) => {
-                            if (drag?.kind !== 'col') return;
-                            e.preventDefault();
-                            setOver(`c:${c.id}`);
-                          }}
-                          onDrop={(e) => {
-                            if (drag?.kind !== 'col') return;
-                            e.preventDefault();
-                            e.stopPropagation();
-                            moveColumn(drag.id, c.id);
-                            setDrag(null);
-                            setOver(null);
-                          }}
-                          onDragEnd={() => {
-                            setDrag(null);
-                            setOver(null);
-                          }}
-                        >
-                          <span className="ct-head-inner">
-                            {sortHead(c.id, c.name)}
-                            {!clientSees(board, c) && !presenting && !portal && (
-                              <span className="ct-internal-icon" title="Your client doesn't see this column" aria-label="internal">
-                                <svg viewBox="0 0 16 16" width="11" height="11" aria-hidden>
-                                  <path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2M3.5 7h9v7h-9z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-                                </svg>
-                              </span>
-                            )}
-                            {editable && !presenting && (
-                              <button
-                                type="button"
-                                className="ct-head-edit"
-                                title={`Edit the ${c.name} column`}
-                                aria-label={`Edit the ${c.name} column`}
-                                onClick={(e) => setPop({ kind: 'column', anchor: e.currentTarget, col: c })}
-                              >
-                                ⋯
-                              </button>
-                            )}
-                          </span>
-                          {handle(c.id, widthOf(c.id, COLUMN_WIDTHS[c.type]))}
-                        </th>
-                      ))}
-                      {editable && !presenting && (
-                        <th className="ct-add-col">
-                          <button
-                            type="button"
-                            className="ct-add-btn"
-                            title="Add a column"
-                            aria-label="Add a column"
-                            onClick={(e) => setPop({ kind: 'column', anchor: e.currentTarget, col: null })}
-                          >
-                            +
-                          </button>
-                        </th>
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {g.rows.map((r) => (
-                      <tr
-                        key={r.id}
-                        data-row={r.id}
-                        className={`ct-row${drag?.id === r.id ? ' is-dragging' : ''}${drag?.kind === 'row' && over === `r:${r.id}` ? ' is-target' : ''}`}
-                        onDragOver={(e) => {
-                          if (drag?.kind !== 'row') return;
-                          e.preventDefault();
-                          setOver(`r:${r.id}`);
-                        }}
-                      >
-                        <td
-                          className="ct-grip"
-                          draggable={editable}
-                          title={editable ? (activeSort ? 'Drag to another group (the sort sets the order)' : 'Drag to move') : undefined}
-                          onDragStart={(e) => {
-                            e.dataTransfer.setData('text/plain', r.id);
-                            e.dataTransfer.effectAllowed = 'move';
-                            const tr = (e.currentTarget as HTMLElement).parentElement;
-                            if (tr) e.dataTransfer.setDragImage(tr, 20, 18);
-                            setDrag({ kind: 'row', id: r.id });
-                          }}
-                          onDragEnd={() => {
-                            setDrag(null);
-                            setOver(null);
-                          }}
-                        >
-                          {editable ? '⠿' : ''}
-                        </td>
-                        <td className="ct-cell ct-title">
-                          <div className="ct-title-wrap">
-                            {editable ? (
-                              <Draft
-                                className="ct-input ct-title-input"
-                                value={r.title}
-                                label="Item"
-                                placeholder="Untitled"
-                                onCommit={(v) => onRow?.(r.id, { title: v })}
-                              />
-                            ) : (
-                              <span>{r.title || 'Untitled'}</span>
-                            )}
-                            {onOpen && !portal && (
-                              <button type="button" className="ct-open" onClick={() => onOpen(r.id)} title="Open the card" aria-label={`Open ${r.title}`}>
-                                Open
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                        {cols.map((c) => (
-                          <Cell
-                            key={c.id}
-                            col={c}
-                            row={r}
-                            editable={cellsEditable}
-                            people={people}
-                            onSet={(v) => c.set && onRow?.(r.id, c.set(r, v))}
-                            onPick={(anchor) => setPop({ kind: 'pick', anchor, col: c, row: r })}
-                          />
-                        ))}
-                        {editable && !presenting && <td className="ct-add-col" />}
-                      </tr>
-                    ))}
-                    <tr className="ct-foot">
-                      <td className="ct-grip" />
-                      <td className="ct-cell">
-                        {editable && !presenting && onAdd && (
-                          <button
-                            type="button"
-                            className="ct-add-row"
-                            onClick={() => {
-                              const draft: TableRow = {
-                                id: '',
-                                title: '',
-                                status: 'todo',
-                                dueDate: null,
-                                assigneeId: null,
-                                estimate: 0,
-                                projectTitle: '',
-                                clientVisible: false,
-                                shareable: true,
-                                fields: {},
-                                position: 0,
-                                createdAt: '',
-                              };
-                              const last = g.rows.at(-1);
-                              onAdd(
-                                { ...groupPatch(draft, board, g.key), boardPosition: last ? last.position + 0.5 : 0 },
-                                groupBy === GROUP_PROJECT && g.key ? last?.id : undefined,
-                              );
-                            }}
-                          >
-                            + Add item
-                          </button>
-                        )}
-                      </td>
-                      {cols.map((c) => (
-                        <td key={c.id} className="ct-cell">
-                          {c.id === 'status' && statusShown && g.rows.length > 0 && (
-                            <div className="ct-dist" aria-label="Status mix">
-                              {(statusCol?.options ?? []).map((s) => {
-                                const n = g.rows.filter((r) => r.status === s.id).length;
-                                return n ? (
-                                  <span key={s.id} title={`${s.label}: ${n}`} style={{ width: `${(n / g.rows.length) * 100}%`, background: s.colour }} />
-                                ) : null;
-                              })}
-                            </div>
-                          )}
-                          {c.type === 'number' && g.rows.length > 0 && total(g, c) > 0 && (
-                            <span className="ct-sum">
-                              {Math.round(total(g, c) * 100) / 100}
-                              {c.unit ?? ''}
-                            </span>
-                          )}
-                        </td>
-                      ))}
-                      {editable && !presenting && <td className="ct-add-col" />}
-                    </tr>
-                  </tbody>
-                </table>
+                <div className="ct-project-body">
+                  {groups.map((g) => renderGroup(only ? { ...g, colour: sec.colour } : g, sec, true, !only))}
+                </div>
               )}
             </section>
           );
         })}
+        {split && editable && !presenting && onAddProject && <NewProject onAdd={onAddProject} />}
       </div>
 
       {pop?.kind === 'pick' && (
@@ -836,6 +918,8 @@ export default function ClientTable(props: Props) {
             <tbody>
               {allColumns(board).map((c) => {
                 const fixed = c.builtin && !['status', 'due', 'project'].includes(c.id);
+                // Projects are the table's sections, so this column is never drawn for staff.
+                const sections = c.id === 'project';
                 return (
                   <tr key={c.id}>
                     <td>{c.name}</td>
@@ -843,7 +927,9 @@ export default function ClientTable(props: Props) {
                       <input
                         type="checkbox"
                         aria-label={`Show ${c.name}`}
-                        checked={!board.hidden.includes(c.id)}
+                        title={sections ? 'Projects are the sections of the table' : undefined}
+                        disabled={sections}
+                        checked={sections || !board.hidden.includes(c.id)}
                         onChange={(e) =>
                           setBoard({ hidden: e.target.checked ? board.hidden.filter((x) => x !== c.id) : [...board.hidden, c.id] })
                         }
@@ -853,7 +939,7 @@ export default function ClientTable(props: Props) {
                       <input
                         type="checkbox"
                         aria-label={`Client sees ${c.name}`}
-                        title={fixed ? 'Always kept from your client' : undefined}
+                        title={fixed ? 'Always kept from your client' : sections ? 'Untick to keep project names from your client' : undefined}
                         disabled={fixed}
                         checked={clientSees(board, c)}
                         onChange={(e) => setBoard(setClientSees(board, c, e.target.checked))}

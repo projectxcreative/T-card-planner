@@ -3627,6 +3627,20 @@ button.chip:hover { transform: translateY(-1px); }
 .ct-group-head small { color: var(--text-faint); font-weight: 400; font-size: var(--t-body); }
 .ct-caret { display: inline-block; transition: transform 120ms; font-size: 12px; }
 .ct-group.is-shut .ct-caret { transform: rotate(-90deg); }
+.ct-group.is-sub .ct-group-head { font-size: var(--t-ui); padding-bottom: 4px; }
+
+/* Client > Project > Task: each project a section, its tasks inside. */
+.ct-project { --g: #64748b; display: flex; flex-direction: column; gap: 10px; }
+.ct-project-head {
+  display: flex; align-items: baseline; gap: 8px; border: 0; border-bottom: 2px solid var(--g); background: none;
+  padding: 2px 0 6px; color: var(--text); font-weight: 700; font-size: var(--t-lead); cursor: pointer; text-align: left;
+}
+.ct-project-head .ct-caret { color: var(--g); }
+.ct-project-head small { color: var(--text-faint); font-weight: 400; font-size: var(--t-body); }
+.ct-project.is-shut .ct-project-head .ct-caret { transform: rotate(-90deg); }
+.ct-project-body { display: flex; flex-direction: column; gap: 14px; padding-left: 14px; }
+.ct-new-project { max-width: 320px; }
+.ct-new-project .ct-input { border: 1px dashed var(--line); padding: 7px 10px; }
 
 .ct-table { border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: var(--t-ui); }
 .ct-table th, .ct-table td {
