@@ -2,10 +2,10 @@ import { useCallback, useMemo, useState } from 'react';
 import { copyColumns, emptyBoard, type RowPatch, type TableRow } from '../../clientTable';
 import { useLookups } from '../../lookups';
 import { useStatuses } from '../../statuses';
-import { newCard, uid } from '../../store';
+import { newCard, newProject, uid } from '../../store';
 import { dispatchBoardAction, useBoard } from '../../store/boardStore';
 import { usingSupabase } from '../../backend/supabase';
-import { BACKLOG, type Card, type Client, type ClientBoard, type LaneId } from '../../types';
+import { BACKLOG, isClosedStage, type Card, type Client, type ClientBoard, type LaneId } from '../../types';
 import ClientTable, { Popover } from './ClientTable';
 import SharePanel from './SharePanel';
 
@@ -71,6 +71,7 @@ export default function StaffClientTable({ client, cards, presenting, onPresent,
           assigneeId: card.assigneeId ?? null,
           estimate: card.estimate,
           projectTitle: project?.title ?? '',
+          projectId: project ? project.id : null,
           clientVisible: card.clientVisible === true,
           shareable: ownerOf(card, clients, project?.clientId ?? null) === client.id,
           fields: card.fields ?? {},
@@ -87,14 +88,47 @@ export default function StaffClientTable({ client, cards, presenting, onPresent,
       dispatchBoardAction({ type: 'clientBoard', clientId: client.id, board: next }),
     [client.id],
   );
-  const patchRow = useCallback((id: string, patch: RowPatch) => dispatchBoardAction({ type: 'update', id, patch }), []);
+  const patchRow = useCallback(
+    (id: string, patch: RowPatch) => {
+      // A card moved between projects keeps this client, even if it only
+      // belonged to them through its old project.
+      let full: Partial<Card> = patch;
+      if ('projectId' in patch) {
+        const card = cards.find((c) => c.card.id === id)?.card;
+        if (card && !card.clients.includes(client.id)) full = { ...patch, clients: [...card.clients, client.id] };
+      }
+      dispatchBoardAction({ type: 'update', id, patch: full });
+    },
+    [cards, client.id],
+  );
   const addRow = useCallback(
-    (patch: RowPatch, sameProjectAs?: string) => {
-      const projectId = sameProjectAs ? cards.find(({ card }) => card.id === sameProjectAs)?.card.projectId ?? null : null;
-      const card = newCard('', { colour: categoryOrder[0] ?? 'slate', clients: [client.id], ...(projectId ? { projectId } : {}), ...patch });
+    (patch: RowPatch, projectId: string | null) => {
+      const project = projectId ? projects[projectId] : undefined;
+      const card = newCard('', {
+        colour: project?.colour ?? categoryOrder[0] ?? 'slate',
+        clients: [client.id],
+        ...(project ? { projectId: project.id } : {}),
+        ...patch,
+      });
       dispatchBoardAction({ type: 'add', lane: BACKLOG, card });
     },
-    [client.id, categoryOrder, cards],
+    [client.id, categoryOrder, projects],
+  );
+  // The client's open projects, so one with no tasks yet still has a section.
+  const clientProjects = useMemo(
+    () =>
+      Object.values(projects)
+        .filter((p) => p.clientId === client.id && !p.archived && !isClosedStage(p.stage))
+        .map((p) => ({ id: p.id, title: p.title })),
+    [projects, client.id],
+  );
+  const addProject = useCallback(
+    (title: string) =>
+      dispatchBoardAction({
+        type: 'addProject',
+        project: newProject(title, { clientId: client.id, stage: 'active', colour: categoryOrder[0] ?? 'blue' }),
+      }),
+    [client.id, categoryOrder],
   );
 
   const otherBoards = clientOrder.filter((id) => id !== client.id && (boards?.[id]?.columns.length ?? 0) > 0);
@@ -136,6 +170,8 @@ export default function StaffClientTable({ client, cards, presenting, onPresent,
         onBoard={setBoard}
         onRow={patchRow}
         onAdd={addRow}
+        projects={clientProjects}
+        onAddProject={locked ? undefined : addProject}
         onOpen={onOpenCard}
         actions={actions}
         widths={widths}

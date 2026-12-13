@@ -53,24 +53,36 @@ test('client icons: an emoji or a small image, nothing else', () => {
   assert.ok(!isClientIcon(''));
 });
 
-test('grouping by project: A to Z, no project last, offered to clients only if they see the column', async () => {
-  const { groupRows, groupChoices, groupPatch, emptyBoard } = await import('./clientTable.ts');
+test('Client > Project > Task: projects are the sections, tasks grouped inside each', async () => {
+  const { projectSections, groupChoices, effectiveGroupBy, emptyBoard } = await import('./clientTable.ts');
   const base = { status: 'todo', dueDate: null, assigneeId: null, estimate: 0, clientVisible: true, shareable: true, fields: {}, createdAt: '' };
   const rows = [
-    { ...base, id: 'a', title: 'a', projectTitle: 'Website', position: 0 },
-    { ...base, id: 'b', title: 'b', projectTitle: '', position: 1 },
-    { ...base, id: 'c', title: 'c', projectTitle: 'Brand', position: 2 },
-    { ...base, id: 'd', title: 'd', projectTitle: 'Website', position: 3 },
+    { ...base, id: 'a', title: 'a', projectTitle: 'Website', projectId: 'p-web', position: 0 },
+    { ...base, id: 'b', title: 'b', projectTitle: '', projectId: null, position: 1 },
+    { ...base, id: 'c', title: 'c', projectTitle: 'Brand', projectId: 'p-brand', position: 2, status: 'done' },
+    { ...base, id: 'd', title: 'd', projectTitle: 'Website', projectId: 'p-web', position: 3, status: 'done' },
   ];
-  const board = { ...emptyBoard(), groupBy: 'project' };
-  const groups = groupRows(rows, board);
-  assert.deepEqual(groups.map((g) => g.name), ['Brand', 'Website', 'No project']);
-  assert.deepEqual(groups[1].rows.map((r) => r.id), ['a', 'd']);
-  assert.deepEqual(groupPatch(rows[0], board, 'Brand'), {});
-  assert.ok(groupChoices(board).some(([id]) => id === 'project'));
-  assert.ok(groupChoices(board, true).some(([id]) => id === 'project'));
+  const board = { ...emptyBoard(), groupBy: 'status' };
+  // Staff: every open project, empty ones too, A to Z, "No project" last.
+  const staff = projectSections(rows, board, { projects: [{ id: 'p-video', title: 'Video' }, { id: 'p-web', title: 'Website' }] });
+  assert.deepEqual(staff.map((s) => s.name), ['Brand', 'Video', 'Website', 'No project']);
+  assert.deepEqual(staff[1].rows, []);
+  assert.equal(staff[1].projectId, 'p-video');
+  // Inside a project, only the status groups that have something in them.
+  assert.deepEqual(staff[2].groups.map((g) => [g.key, g.rows.map((r) => r.id)]), [['todo', ['a']], ['done', ['d']]]);
+  // Project is no longer a group-by choice; old boards saved that way group nothing inside.
+  assert.ok(!groupChoices(board).some(([id]) => id === 'project'));
+  assert.equal(effectiveGroupBy({ ...board, groupBy: 'project' }), 'none');
+
+  // A client's view only has titles, and still gets project sections.
+  const titled = rows.map(({ projectId: _, ...r }) => r);
+  assert.deepEqual(projectSections(titled, board, { portal: true }).map((s) => s.name), ['Brand', 'Website', 'No project']);
+  // A client kept from the Project column gets no sections at all.
   const hidden = { ...board, clientHidden: ['project'] };
-  assert.ok(!groupChoices(hidden, true).some(([id]) => id === 'project'));
-  // A client who can't see projects gets the board grouped by status instead.
-  assert.ok(!groupRows(rows, hidden, true).some((g) => g.name === 'Website'));
+  const flat = projectSections(titled, hidden, { portal: true });
+  assert.equal(flat.length, 1);
+  assert.equal(flat[0].key, '*');
+  assert.deepEqual(flat[0].groups.map((g) => g.key), ['todo', 'done']);
+  // Staff always see the sections.
+  assert.ok(projectSections(rows, hidden).length > 1);
 });
